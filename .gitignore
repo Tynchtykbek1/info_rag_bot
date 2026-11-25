@@ -24,6 +24,10 @@ sentence_transformers/
 *.onnx
 
 # Raw Telegram exports (only synthetic test fixtures are versioned)
+/data/
+/report.md
+question_report.md
+question_report_*.md
 exports/
 telegram_export/
 ChatExport*/
