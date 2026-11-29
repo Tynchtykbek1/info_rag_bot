@@ -6,6 +6,7 @@ import pytest
 from telegram.constants import ChatType
 from telegram.ext import CommandHandler, MessageHandler
 
+from messina_info.cards_demo import DEMO_NOTICE
 from messina_info.chat import ChatResult
 from messina_info.chat import ChatService
 from messina_info.followup import ContextualQuery
@@ -137,6 +138,22 @@ def test_group_message_never_calls_service() -> None:
     asyncio.run(handle_question(update, context))
     assert service.reply_calls == []
     assert message.replies == ["Please use this bot in a private chat."]
+
+
+def test_cards_mode_uses_the_same_question_handler_and_labels_each_part() -> None:
+    channel = FakeService()
+    update, context, message = _objects(channel, text="Где взять бланк?")
+    calls = []
+
+    def reply(query):
+        calls.append(query)
+        return SimpleNamespace(text=f"{DEMO_NOTICE}\n\n" + "Ответ. " * 700)
+
+    context.application.bot_data["cards_demo"] = SimpleNamespace(reply=reply)
+    asyncio.run(handle_question(update, context))
+    assert calls == ["Где взять бланк?"] and not channel.reply_calls
+    assert len(message.replies) == 2
+    assert all(part.startswith(DEMO_NOTICE) and len(part) <= 4000 for part in message.replies)
 
 
 def test_cyrillic_fallback_language_and_explicit_language_priority() -> None:

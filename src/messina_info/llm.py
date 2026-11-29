@@ -15,6 +15,10 @@ from .config import gemini_model, load_local_dotenv
 GEMINI_MODEL_ENV = "MESSINA_GEMINI_MODEL"
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
+SELECTION_ERROR_CLASSES = (
+    "rate_limit", "quota_exhausted", "timeout", "server_5xx", "invalid_key_or_model", "invalid_json", "other",
+)
+
 
 class StructuredResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -35,6 +39,37 @@ class LLMConfigurationError(RuntimeError):
 
 class LLMProviderError(RuntimeError):
     pass
+
+
+def classify_selection_error(exc: Exception) -> str:
+    """Classify a wrapped Gemini failure without exposing provider diagnostics."""
+    from httpx import TimeoutException
+
+    error = exc.__cause__ if isinstance(exc, LLMProviderError) and exc.__cause__ else exc
+    response = getattr(error, "response", None)
+    code = (getattr(error, "code", None) or getattr(error, "status_code", None)
+            or getattr(response, "status_code", None))
+    status = getattr(error, "status", None)
+    if isinstance(error, (TimeoutError, TimeoutException)) or code == 408 or status == "DEADLINE_EXCEEDED":
+        return "timeout"
+    if code == 402 or status in ("QUOTA_EXCEEDED", "QUOTA_EXHAUSTED"):
+        return "quota_exhausted"
+    if code == 429 or status == "RESOURCE_EXHAUSTED":
+        # Gemini's minute and daily quota failures can share the same status code.
+        details = f"{error} {getattr(error, 'details', '')}".lower()
+        terminal = ("perday", "per day", "per_day", "daily", "monthly", "billing", "limit: 0",
+                    "quota exhausted", "insufficient quota", "insufficient_quota", "quota_exhausted")
+        return "quota_exhausted" if any(marker in details for marker in terminal) else "rate_limit"
+    if code in (401, 403, 404) or status in ("UNAUTHENTICATED", "PERMISSION_DENIED", "NOT_FOUND"):
+        return "invalid_key_or_model"
+    if code == 400 or isinstance(error, LLMConfigurationError):
+        details = f"{error} {getattr(error, 'details', '')}".lower()
+        if any(marker in details for marker in ("api key", "api_key", "model is", "model name", "invalid model",
+                                                 "model not", "unsupported model")):
+            return "invalid_key_or_model"
+    if isinstance(code, int) and 500 <= code < 600:
+        return "server_5xx"
+    return "other"
 
 
 class GeminiProvider:
@@ -116,3 +151,29 @@ class GeminiProvider:
                     raise
                 raise LLMProviderError("Gemini request failed") from exc
         raise LLMProviderError("Gemini request failed")
+
+    def generate_json(
+        self, system_instruction: str, user_prompt: str, *, schema: dict, temperature: float,
+    ) -> str:
+        """Make one structured request and leave validation to the caller."""
+        client = self._load_client()
+        from google.genai import types
+
+        try:
+            response = client.models.generate_content(  # type: ignore[attr-defined]
+                model=self.model,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    response_mime_type="application/json",
+                    response_json_schema=schema,
+                    temperature=temperature,
+                    max_output_tokens=2048,
+                    thinking_config=(types.ThinkingConfig(thinking_budget=0)
+                                     if "gemini-2.5-flash" in self.model else None),
+                    http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+                ),
+            )
+            return response.text
+        except Exception as exc:
+            raise LLMProviderError("Gemini selection request failed") from exc

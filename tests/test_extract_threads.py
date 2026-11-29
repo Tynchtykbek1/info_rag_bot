@@ -1,6 +1,8 @@
 import re
 
-from scripts.extract_threads import extract_threads
+import pytest
+
+from scripts.extract_threads import anonymized_text, author_pattern, extract_threads
 
 
 def post(post_id, text, **fields):
@@ -49,3 +51,55 @@ def test_reply_threshold_uses_anonymized_text_and_includes_exactly_40_characters
     messages.append(post(3, "a" * 40, reply_to_message_id=1))
     thread, = extract_threads(messages, topic)
     assert thread["replies"] == [{"date": "2026-09-03", "text": "a" * 40}]
+
+
+@pytest.mark.parametrize(
+    "sensitive",
+    [
+        "+39 (333) 123-4567",
+        "0039 333 123 4567",
+        "+39 (0)90 123 4567",
+        "(090) 123 4567",
+        "3331234567",
+        "090.123.4567",
+        "first.last+tag@example.org",
+        "@synthetic_handle",
+        "IT60X0542811101000000123456",
+        "it60 x054 2811 1010 0000 0123 456",
+        "DE89 3704 0044 0532 0130 00",
+        "RSSMRA85T10A562S",
+        "rssmraurtmlarsnx",
+        "HTTPS://example.org/profile/person-token?auth=unique-secret#private",
+        "example.org/profile/person-token",
+        "t.me/+exampleInviteCode",
+        "tg://user?id=456789",
+    ],
+)
+def test_anonymized_text_removes_sensitive_patterns(sensitive):
+    message = post(1, f"Prima {sensitive} dopo")
+    assert anonymized_text(message, author_pattern([message])) == "Prima dopo"
+
+
+def test_redaction_applies_to_questions_and_replies_with_telegram_entities():
+    question = "Where is the permesso renewal portal?"
+    answer = "Use the renewal form provided by the immigration office"
+    messages = [
+        post(1, f"{question} first.last+tag@example.org"),
+        post(
+            2,
+            [
+                answer + " ",
+                {"type": "text_link", "text": "online", "href": "https://example.org/?token=secret"},
+                " +39 333 123 4567 @synthetic_handle",
+            ],
+            reply_to_message_id=1,
+        ),
+    ]
+    thread, = extract_threads(messages, re.compile("permesso"))
+    assert thread["question"] == question
+    assert thread["replies"] == [{"date": "2026-09-03", "text": f"{answer} online"}]
+
+
+def test_redaction_preserves_ordinary_dates_in_text():
+    text = "Is the permit appointment on 03.09.2026 or 2026-09-04?"
+    assert anonymized_text(post(1, text), re.compile(r"(?!)")) == text

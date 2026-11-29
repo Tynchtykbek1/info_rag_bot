@@ -30,7 +30,10 @@ class KnowledgeCard:
         if self.status == "official" and not self.source_urls:
             raise ValueError("Official cards require at least one source URL.")
         for url in self.source_urls:
-            parsed = urlsplit(url)
+            try:
+                parsed = urlsplit(url)
+            except ValueError:
+                raise ValueError("Source URLs must be absolute HTTP or HTTPS URLs.") from None
             if parsed.scheme not in ("http", "https") or not parsed.hostname:
                 raise ValueError("Source URLs must be absolute HTTP or HTTPS URLs.")
         if type(self.confirmations) is not int or self.confirmations < 0:

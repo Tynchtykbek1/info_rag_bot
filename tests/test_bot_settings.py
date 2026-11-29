@@ -3,13 +3,25 @@ from types import SimpleNamespace
 
 import pytest
 
-from messina_info.bot_settings import BotSettings, create_chat_service, load_bot_settings
+from messina_info.bot_settings import BotSettings, CardsBotSettings, create_chat_service, load_bot_settings
 from messina_info.embeddings import DEFAULT_EMBEDDING_MODEL
 from messina_info.llm import DEFAULT_GEMINI_MODEL
 from messina_info.reranking import DEFAULT_ONNX_FILE, DEFAULT_RERANKER_MODEL
 
 
 TOKEN = "123456:secret-token-value"
+
+
+def test_cards_mode_loads_only_its_own_settings() -> None:
+    settings = load_bot_settings({
+        "TELEGRAM_BOT_TOKEN": TOKEN, "BOT_MODE": "cards",
+        "MESSINA_CARDS_PATH": "data/draft.jsonl", "MESSINA_CARDS_MIN_SCORE": "0.9",
+        "MESSINA_RERANKER_BACKEND": "unused",
+    })
+    assert isinstance(settings, CardsBotSettings)
+    assert settings.cards_path == Path("data/draft.jsonl")
+    assert settings.min_score == 0.9
+    assert TOKEN not in repr(settings)
 
 
 def test_settings_defaults_and_secret_repr() -> None:

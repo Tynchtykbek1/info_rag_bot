@@ -209,6 +209,78 @@ slang. Clear UniME/ERSU questions go straight to grounded RAG; uncertain message
 use one structured Gemini interpretation call before retrieval. Unrelated or
 unclear requests receive short replies without source links.
 
+### Draft intent demo
+
+The Russian student-permit demo uses `data/intents_permesso_v1.jsonl`. Choose
+`top1` for local selection or `llm` to opt in to Gemini.
+
+```powershell
+python -X utf8 -m messina_info.cli cards-demo --selector top1
+python -X utf8 -m messina_info.cli cards-demo --selector llm
+```
+
+For Telegram, set `BOT_MODE=cards` and run `messina-info-bot --selector top1`
+or `messina-info-bot --selector llm`. `MESSINA_INTENT_SELECTOR` sets the default.
+`MESSINA_INTENTS_PATH` overrides the catalogue path. `MESSINA_INTENT_MIN_SCORE`
+and `MESSINA_INTENT_MIN_MARGIN` configure the TopOne score and margin. The CLI
+also accepts `--intents`, `--min-score`, and `--min-margin`. The previous cards
+path and score options are aliases. Use an intent JSONL file and a normalized
+RRF threshold with those aliases.
+
+Both retrieval methods rank example questions. Dense ranking includes a 10%
+title similarity contribution. The hybrid score fuses the dense and BM25 ranks
+and adds 10% of the mean of the best three example scores to each intent's
+maximum. TopOne uses fixed starting thresholds of `0.86` and `0.06` on the
+normalized hybrid score and margin. The dev set was held out from threshold
+tuning and indexing.
+
+The local selector has no per-question API cost. On a cache miss, the LLM
+selector sends the question and examples from up to eight intents to Gemini in
+a temperature-zero request. This adds a round trip and token charges under
+the configured model's pricing. The selector retries rate limits, server
+errors, and timeouts up to twice, which can add calls and backoff latency.
+The evaluator's default `--max-rps 0.2` spaces request starts at least five seconds apart. A
+cache hit adds no API call. Both selectors render the stored intent
+answer locally. Live demo refusals append the question to `data/unanswered.jsonl`
+without a user ID.
+
+The evaluation runs locally by default. The `--live-llm` flag also measures
+Gemini selection.
+
+```powershell
+python scripts/eval_intents.py
+python scripts/eval_intents.py --live-llm --limit 20
+python scripts/eval_intents.py --live-llm
+```
+
+Run the gold held-out report from the LLM cache, or measure fresh provider latency.
+
+```powershell
+python scripts/eval_intents.py --gold-only
+python -u scripts/eval_intents.py --live-llm --no-cache-read --limit 10
+```
+
+The gold report joins `data/heldout_gold_intents.csv` to held-out questions by
+row ID and excludes `unsure` labels. It writes `data/heldout_gold_predictions.csv`
+and counts cache misses separately from scored decisions. The report always
+uses cache-only LLM selection. Match `--gemini-model` and `--candidates` to the
+run that populated the cache. The latency command bypasses cache reads in its
+live groups and still saves validated responses.
+
+The live run uses `GEMINI_API_KEY` and defaults to `gemini-3.5-flash-lite`.
+Use `--gemini-model` to override it and `--candidates` to change its candidate
+count. `--model` accepts an embedding model or a Gemini ID beginning with
+`gemini-`. `--limit 20` takes the first 20 available questions in each group.
+The console shows aggregate metrics, intent IDs, timing, provider attempts
+and error classes. Metrics use validated decisions, including cache hits. A
+group with more than 5% failed selections is marked `INVALID RUN`.
+`data/intents_heldout_predictions.csv` contains row IDs, decisions, and intent
+IDs. Failed selections are marked `error`. Limited runs write to
+`data/intents_heldout_predictions_smoke.csv`. The evaluator skips the unanswered log.
+For dev accuracy, a correct decision is `answer` with the expected intent ID,
+including intents marked `needs_answer`. Held-out card matches require a stored
+answer and the same `existing_card_id`.
+
 ## Conversation routing baseline
 
 The synthetic RU/EN/IT cases in `eval/conversation_routing_cases.jsonl` use an

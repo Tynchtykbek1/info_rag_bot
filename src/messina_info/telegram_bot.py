@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import logging
+from collections.abc import Sequence
 from typing import cast
 
 from telegram import Update
 from telegram.constants import ChatAction, ChatType
 from telegram.ext import Application, ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
 
-from .bot_settings import create_chat_service, load_bot_settings
+from .bot_settings import CardsBotSettings, create_chat_service, load_bot_settings
+from .cards_demo import DEMO_NOTICE, CardsDemo
 from .chat import ChatResult, ChatService
 from .config import load_local_dotenv
+from .embeddings import SentenceTransformerEmbeddingProvider
+from .intent_demo import SELECTOR_CHOICES, IntentDemo, build_intent_demo
 from .rag import Language
 
 
@@ -48,17 +53,27 @@ def _service(context: ContextTypes.DEFAULT_TYPE) -> ChatService:
     return cast(ChatService, context.application.bot_data["chat_service"])
 
 
-async def _private(update: Update) -> bool:
+def _cards_service(context: ContextTypes.DEFAULT_TYPE) -> IntentDemo | CardsDemo | None:
+    return context.application.bot_data.get("cards_demo")
+
+
+async def _private(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     if update.effective_chat is not None and update.effective_chat.type == ChatType.PRIVATE:
         return True
     if update.effective_message is not None:
-        await update.effective_message.reply_text(_PRIVATE_ONLY)
+        await update.effective_message.reply_text(
+            "Пожалуйста, напишите боту в личном чате." if _cards_service(context) is not None else _PRIVATE_ONLY,
+        )
     return False
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if await _private(update):
-        await update.effective_message.reply_text(_HELP[_language(update, context)])
+    if await _private(update, context):
+        help_text = (
+            f"{DEMO_NOTICE}\n\nЗадайте вопрос о студенческом ВНЖ в Мессине. Каждый вопрос обрабатывается отдельно."
+            if _cards_service(context) is not None else _HELP[_language(update, context)]
+        )
+        await update.effective_message.reply_text(help_text)
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -66,7 +81,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def language_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await _private(update):
+    if not await _private(update, context):
+        return
+    if _cards_service(context) is not None:
+        await update.effective_message.reply_text("В демо-режиме ответы на русском языке.")
         return
     requested = context.args[0].lower() if len(context.args) == 1 else ""
     if requested not in _SUPPORTED_LANGUAGES:
@@ -78,7 +96,10 @@ async def language_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 
 async def reset_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await _private(update):
+    if not await _private(update, context):
+        return
+    if _cards_service(context) is not None:
+        await update.effective_message.reply_text("Демо не хранит историю разговора.")
         return
     language = _language(update, context)
     try:
@@ -120,9 +141,10 @@ def split_message(text: str, max_length: int = 4000) -> list[str]:
 
 
 async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await _private(update):
+    if not await _private(update, context):
         return
-    language = _language(update, context)
+    cards = _cards_service(context)
+    language = "ru" if cards is not None else _language(update, context)
     message = update.effective_message
     query = message.text if message is not None else None
     if not isinstance(query, str) or not query.strip():
@@ -131,14 +153,17 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     chat_id = update.effective_chat.id
     typing_task = asyncio.create_task(_typing_loop(context, chat_id))
     try:
-        result = await asyncio.to_thread(
-            _service(context).reply,
-            platform="telegram",
-            external_chat_id=str(chat_id),
-            external_user_id=str(update.effective_user.id) if update.effective_user else None,
-            query=query,
-            language=language,
-        )
+        if cards is not None:
+            reply = await asyncio.to_thread(cards.reply, query)
+        else:
+            result = await asyncio.to_thread(
+                _service(context).reply,
+                platform="telegram",
+                external_chat_id=str(chat_id),
+                external_user_id=str(update.effective_user.id) if update.effective_user else None,
+                query=query,
+                language=language,
+            )
     except Exception as exc:
         logger.error("Question handling failed: %s", type(exc).__name__)
         await message.reply_text(_TEMPORARY_ERROR[language])
@@ -147,7 +172,12 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         typing_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await typing_task
-    for part in split_message(format_chat_result(result, language)):
+    if cards is not None:
+        prefix = DEMO_NOTICE + "\n\n"
+        parts = [prefix + part for part in split_message(reply.text.removeprefix(prefix), 4000 - len(prefix))]
+    else:
+        parts = split_message(format_chat_result(result, language))
+    for part in parts:
         try:
             await message.reply_text(part)
         except Exception as exc:
@@ -155,11 +185,12 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             break
 
 
-def build_application(token: str, chat_service: ChatService) -> Application:
+def build_application(token: str, chat_service: ChatService | IntentDemo | CardsDemo) -> Application:
     if not isinstance(token, str) or not token.strip():
         raise ValueError("token must not be empty")
     app = ApplicationBuilder().token(token.strip()).concurrent_updates(False).build()
-    app.bot_data["chat_service"] = chat_service
+    key = "cards_demo" if isinstance(chat_service, (IntentDemo, CardsDemo)) else "chat_service"
+    app.bot_data[key] = chat_service
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("language", language_command))
@@ -168,8 +199,20 @@ def build_application(token: str, chat_service: ChatService) -> Application:
     return app
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     load_local_dotenv()
     settings = load_bot_settings()
-    service = create_chat_service(settings)
+    if isinstance(settings, CardsBotSettings):
+        parser = argparse.ArgumentParser(prog="messina-info-bot")
+        parser.add_argument("--selector", choices=SELECTOR_CHOICES, default=settings.selector)
+        args = parser.parse_args(argv)
+        try:
+            service = build_intent_demo(
+                settings.cards_path, SentenceTransformerEmbeddingProvider(settings.embedding_model),
+                args.selector, settings.min_score, settings.min_margin,
+            )
+        except ValueError as exc:
+            raise SystemExit(f"Ошибка запуска демо. {exc}") from None
+    else:
+        service = create_chat_service(settings)
     build_application(settings.telegram_token, service).run_polling()

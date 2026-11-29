@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from dataclasses import asdict
 from pathlib import Path
+from time import perf_counter
 from typing import Sequence
 
+from .cards_demo import CARDS_PATH_ENV, CARDS_THRESHOLD_ENV
 from .config import load_local_dotenv
 from .embeddings import (
     DEFAULT_EMBEDDING_MODEL,
@@ -16,6 +19,11 @@ from .embeddings import (
     SentenceTransformerEmbeddingProvider,
 )
 from .evaluation import evaluate_retrieval, load_retrieval_cases
+from .intent_demo import (
+    DEFAULT_MIN_MARGIN, DEFAULT_MIN_SCORE, INTENTS_PATH_ENV, MIN_MARGIN_ENV, MIN_SCORE_ENV,
+    SELECTOR_CHOICES, SELECTOR_ENV, build_intent_demo, parse_threshold,
+)
+from .intents import DEFAULT_INTENTS_PATH
 from .retrieval import build_retrieval_index, load_retrieval_index
 from .reranking import (
     DEFAULT_ONNX_FILE,
@@ -115,6 +123,30 @@ def _ask(args: argparse.Namespace) -> int:
     return 0 if result.status == "answered" else 2
 
 
+def _cards_demo(args: argparse.Namespace) -> int:
+    try:
+        service = build_intent_demo(args.intents, _provider(args.model), args.selector, args.min_score, args.min_margin)
+    except ValueError as exc:
+        print(f"Ошибка запуска демо. {exc}", file=sys.stderr)
+        return 1
+    while True:
+        try:
+            question = input("Ваш вопрос (/exit для выхода) > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return 0
+        if question == "/exit":
+            return 0
+        if not question:
+            continue
+        start = perf_counter()
+        reply = service.reply(question)
+        elapsed_ms = (perf_counter() - start) * 1000
+        print(reply.text)
+        candidates = ", ".join(f"{hit.intent.intent_id}={hit.score:.4f}" for hit in reply.hits)
+        print(f"[debug] {reply.decision.kind} {','.join(reply.decision.intent_ids)} "
+              f"latency_ms={elapsed_ms:.1f} candidates={candidates}", file=sys.stderr)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="messina-info")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -154,6 +186,18 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("-k", type=int, default=5)
     _add_reranker_arguments(ask)
     ask.set_defaults(handler=_ask)
+
+    cards = subparsers.add_parser("cards-demo", help="интерактивное демо черновых карточек")
+    cards.add_argument("--intents", "--cards", type=Path,
+                       default=os.getenv(INTENTS_PATH_ENV) or os.getenv(CARDS_PATH_ENV) or DEFAULT_INTENTS_PATH)
+    cards.add_argument("--min-score", type=parse_threshold,
+                       default=os.getenv(MIN_SCORE_ENV) or os.getenv(CARDS_THRESHOLD_ENV) or DEFAULT_MIN_SCORE)
+    cards.add_argument("--min-margin", type=parse_threshold, default=os.getenv(MIN_MARGIN_ENV) or DEFAULT_MIN_MARGIN)
+    cards.add_argument("--model", default=default_model)
+    selector = cards.add_mutually_exclusive_group()
+    selector.add_argument("--selector", choices=SELECTOR_CHOICES, default=os.getenv(SELECTOR_ENV) or "top1")
+    selector.add_argument("--no-llm", action="store_const", const="top1", dest="selector", help="обработка без LLM")
+    cards.set_defaults(handler=_cards_demo)
     return parser
 
 

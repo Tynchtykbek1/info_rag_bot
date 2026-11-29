@@ -19,14 +19,34 @@ from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 if __package__:
-    from .analyze_group_questions import categorize, clean, flatten_text, is_question
+    from .analyze_group_questions import MENTION_RE, categorize, flatten_text, is_question
 else:
-    from analyze_group_questions import categorize, clean, flatten_text, is_question
+    from analyze_group_questions import MENTION_RE, categorize, flatten_text, is_question
 
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 IDENTITY_FIELDS = ("from", "from_id", "actor", "actor_id", "forwarded_from")
 MENTION_TYPES = {"mention", "mention_name", "text_mention"}
+URL_RE = re.compile(
+    r"\b[a-z][a-z0-9+.-]*://[^\s<>]+|\bwww\.[^\s<>]+|"
+    r"(?<![\w@.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#][^\s<>]+)", re.I,
+)
+EMAIL_RE = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@(?:[\w-]+\.)+[a-z]{2,}(?![\w-])", re.I)
+IBAN_RE = re.compile(
+    r"\b[a-z]{2}[0-9]{2}(?:[a-z0-9]{11,30}|(?:[ \t\u00a0\u202f]+[a-z0-9]{4}){2,7}"
+    r"[ \t\u00a0\u202f]+[a-z0-9]{2,4})(?!\w)", re.I,
+)
+# The letters in the numeric positions cover Italian omocodia substitutions.
+CODICE_FISCALE_RE = re.compile(
+    r"\b[a-z]{6}[0-9lmnpqrstuv]{2}[abcdehlmprst][0-9lmnpqrstuv]{2}"
+    r"[a-z][0-9lmnpqrstuv]{3}[a-z]\b", re.I,
+)
+PHONE_RE = re.compile(
+    r"(?<![\w+])"
+    r"(?!(?:[12][0-9]{3}-[01][0-9]-[0-3][0-9]|[0-3]?[0-9][.-][01]?[0-9][.-][12][0-9]{3})(?!\w))"
+    r"(?:\+|\()?[0-9](?:[ \t\u00a0\u202f.()\-]*[0-9]){6,14}\)?(?!\w)"
+)
+SENSITIVE_PATTERNS = (URL_RE, EMAIL_RE, IBAN_RE, CODICE_FISCALE_RE, PHONE_RE)
 
 
 def author_pattern(messages: list[dict]) -> re.Pattern[str]:
@@ -40,22 +60,33 @@ def author_pattern(messages: list[dict]) -> re.Pattern[str]:
                     match = re.fullmatch(r"(?:user|channel|chat)?(-?\d+)", value)
                     if match:
                         identities.add(match[1])
-    alternatives = "|".join(re.escape(value) for value in sorted(identities, key=len, reverse=True))
+    # Skip unrelated names before testing their full patterns on large exports.
+    by_initial = defaultdict(list)
+    for value in sorted(identities, key=len, reverse=True):
+        by_initial[value[0].casefold()].append(value)
+    alternatives = "|".join(
+        "(?=[" + "".join(sorted({re.escape(value[0]) for value in values})) + "])(?:"
+        + "|".join(map(re.escape, values)) + ")"
+        for values in by_initial.values()
+    )
     return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)" if alternatives else r"(?!)", re.I)
 
 
 def anonymized_text(message: dict, authors: re.Pattern[str]) -> str:
     raw = message.get("text", "")
+    text = flatten_text(raw)
+    for pattern in SENSITIVE_PATTERNS:
+        text = pattern.sub(" ", text)
+    text = " ".join(text.split())
+    entities = message.get("text_entities") or []
     if isinstance(raw, list):
-        raw = [
-            " " if isinstance(part, dict) and part.get("type") in MENTION_TYPES else part
-            for part in raw
-        ]
-    text = clean(flatten_text(raw))
-    for entity in message.get("text_entities") or []:
-        mention = entity.get("text")
-        if entity.get("type") in MENTION_TYPES and isinstance(mention, str) and mention.strip():
-            text = re.sub(re.escape(" ".join(mention.split())), " ", text, flags=re.I)
+        entities = [*entities, *raw]
+    for entity in entities:
+        if isinstance(entity, dict) and entity.get("type") in MENTION_TYPES:
+            mention = entity.get("text")
+            if isinstance(mention, str) and mention.strip():
+                text = re.sub(re.escape(" ".join(mention.split())), " ", text, flags=re.I)
+    text = MENTION_RE.sub(" ", text)
     return " ".join(authors.sub(" ", text).split())
 
 
