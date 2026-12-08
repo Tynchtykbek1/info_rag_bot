@@ -10,6 +10,10 @@ so 150 questions take at least ~12.5 minutes). Question text is never printed.
 CASES is JSONL with a "question" field. GOLD has one line per case:
 "<row> <intent_id> [<alt_id> ...]" or "<row> none". Without --gold every case is
 expected to be refused (for example eval/intent_context_less.jsonl).
+
+To stay inside a free daily quota, run --offset/--limit batches: successful
+selections are cached, the run stops at the first quota_exhausted error, and a
+final run over all cases then reports full metrics from the cache.
 """
 
 from __future__ import annotations
@@ -59,6 +63,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--intents", type=Path, action="append")
     parser.add_argument("--max-rps", type=float, default=.2)
     parser.add_argument("--no-cache-read", action="store_true")
+    parser.add_argument("--offset", type=int, default=0, help="first case to evaluate")
+    parser.add_argument("--limit", type=int, help="number of cases to evaluate from --offset")
+    parser.add_argument("--cache-dir", type=Path, help="directory for embedding and selection caches (default: data/)")
     parser.add_argument("--rows-out", type=Path, help="optional JSON file for per-row decisions (no question text)")
     args = parser.parse_args(argv)
     if not args.live_llm:
@@ -75,19 +82,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     gold = load_gold(args.gold, len(questions))
     catalogue = tuple(intent for path in (args.intents or [DEFAULT_INTENTS_PATH]) for intent in load_intents(path))
     statuses = {intent.intent_id: intent.status for intent in catalogue}
-    index = IntentIndex(catalogue, SentenceTransformerEmbeddingProvider(), cache_dir=DATA_DIR / "intent_embeddings")
+    cache_root = args.cache_dir or DATA_DIR
+    index = IntentIndex(catalogue, SentenceTransformerEmbeddingProvider(), cache_dir=cache_root / "intent_embeddings")
     selector = LLMSelector(GeminiProvider(model=DEFAULT_INTENT_GEMINI_MODEL, max_retries=0), candidates=8,
-                           max_rps=args.max_rps, read_cache=not args.no_cache_read)
+                           cache_dir=cache_root / "intent_selections", max_rps=args.max_rps,
+                           read_cache=not args.no_cache_read)
+    stop = len(questions) if args.limit is None else min(len(questions), args.offset + args.limit)
     latencies: list[float] = []
     counts: Counter[str] = Counter()
     rows = []
-    for row, question in enumerate(questions):
+    quota_stop = False
+    for row in range(args.offset, stop):
+        question = questions[row]
         hits = index.rank(question, include_baselines=False, k=8).rankings["hybrid"]
         if gold[row] != ["none"]:
             counts["gold_in_top8"] += any(hit.intent.intent_id in gold[row] for hit in hits)
         try:
             decision = selector.select_strict(question, hits, on_attempt=lambda t: latencies.append(t.call_seconds))
-        except IntentSelectionError:
+        except IntentSelectionError as exc:
+            if exc.error_class == "quota_exhausted":
+                quota_stop = True
+                print(f"stopped at case {row}: quota exhausted; rerun later from --offset {row}")
+                break
             counts["failed_call"] += 1
             rows.append([row, "error", []])
             continue
@@ -96,15 +112,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.rows_out:
         args.rows_out.write_text(json.dumps(rows), encoding="utf-8")
     wrong = counts["wrong_intent"] + counts["none_wrongly_answered"]
-    answerable = sum(ids != ["none"] for ids in gold.values())
-    print(f"model={DEFAULT_INTENT_GEMINI_MODEL} intents={len(catalogue)} cases={len(questions)} answerable={answerable}")
+    evaluated = sum(1 for _ in rows)
+    answerable = sum(gold[row] != ["none"] for row, *_ in rows)
+    print(f"model={DEFAULT_INTENT_GEMINI_MODEL} intents={len(catalogue)} cases={len(questions)} "
+          f"evaluated={evaluated} answerable={answerable} complete={evaluated == len(questions) and not quota_stop}")
     print(f"provider_calls={selector.provider_calls} provider_errors={selector.provider_errors} "
           f"retried={dict(selector.error_counts)} cache_hits={selector.cache_hits}")
     if latencies:
         p95 = sorted(latencies)[max(0, int(.95 * len(latencies)) - 1)]
         print(f"provider latency median={statistics.median(latencies):.2f}s p95={p95:.2f}s")
     print(" ".join(f"{key}={value}" for key, value in sorted(counts.items())))
-    print(f"wrong answers={wrong}/{len(questions)} ({wrong / max(1, len(questions)):.1%})")
+    print(f"wrong answers={wrong}/{evaluated} ({wrong / max(1, evaluated):.1%})")
     return 0
 
 
