@@ -87,8 +87,8 @@ def is_question(text: str, min_len: int, max_len: int) -> bool:
     return "?" in text or bool(OPENER_RE.match(text.strip()))
 
 
-def load_messages(path: Path):
-    data = json.loads(path.read_text(encoding="utf-8"))
+def load_messages(path: Path, *, include_raw: bool = False):
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     messages = data.get("messages", [])
     out = []
     for m in messages:
@@ -102,6 +102,7 @@ def load_messages(path: Path):
             "date": m.get("date", "")[:10],
             "text": text,
             "reply_to": m.get("reply_to_message_id"),
+            **({"raw": m} if include_raw else {}),
         })
     return out
 

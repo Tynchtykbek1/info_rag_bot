@@ -27,6 +27,7 @@ else:
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 IDENTITY_FIELDS = ("from", "from_id", "actor", "actor_id", "forwarded_from")
 MENTION_TYPES = {"mention", "mention_name", "text_mention"}
+SENSITIVE_ENTITY_TYPES = MENTION_TYPES | {"link", "url", "email", "phone"}
 URL_RE = re.compile(
     r"\b[a-z][a-z0-9+.-]*://[^\s<>]+|\bwww\.[^\s<>]+|"
     r"(?<![\w@.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#][^\s<>]+)", re.I,
@@ -46,7 +47,10 @@ PHONE_RE = re.compile(
     r"(?!(?:[12][0-9]{3}-[01][0-9]-[0-3][0-9]|[0-3]?[0-9][.-][01]?[0-9][.-][12][0-9]{3})(?!\w))"
     r"(?:\+|\()?[0-9](?:[ \t\u00a0\u202f.()\-]*[0-9]){6,14}\)?(?!\w)"
 )
-SENSITIVE_PATTERNS = (URL_RE, EMAIL_RE, IBAN_RE, CODICE_FISCALE_RE, PHONE_RE)
+# Match the entire URL or email from whichever starts first, including when
+# an email domain starts with www or a URL contains an email address.
+URL_OR_EMAIL_RE = re.compile(rf"(?:{URL_RE.pattern})|(?:{EMAIL_RE.pattern})", re.I)
+SENSITIVE_PATTERNS = (URL_OR_EMAIL_RE, IBAN_RE, CODICE_FISCALE_RE, PHONE_RE)
 
 
 def author_pattern(messages: list[dict]) -> re.Pattern[str]:
@@ -72,7 +76,7 @@ def author_pattern(messages: list[dict]) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)" if alternatives else r"(?!)", re.I)
 
 
-def anonymized_text(message: dict, authors: re.Pattern[str]) -> str:
+def anonymized_text(message: dict, authors: re.Pattern[str] | None = None) -> str:
     raw = message.get("text", "")
     text = flatten_text(raw)
     for pattern in SENSITIVE_PATTERNS:
@@ -82,12 +86,14 @@ def anonymized_text(message: dict, authors: re.Pattern[str]) -> str:
     if isinstance(raw, list):
         entities = [*entities, *raw]
     for entity in entities:
-        if isinstance(entity, dict) and entity.get("type") in MENTION_TYPES:
-            mention = entity.get("text")
-            if isinstance(mention, str) and mention.strip():
-                text = re.sub(re.escape(" ".join(mention.split())), " ", text, flags=re.I)
+        if isinstance(entity, dict) and entity.get("type") in SENSITIVE_ENTITY_TYPES:
+            value = entity.get("text")
+            if isinstance(value, str) and value.strip():
+                text = re.sub(re.escape(" ".join(value.split())), " ", text, flags=re.I)
     text = MENTION_RE.sub(" ", text)
-    return " ".join(authors.sub(" ", text).split())
+    if authors is not None:
+        text = authors.sub(" ", text)
+    return " ".join(text.split())
 
 
 def extract_threads(messages: list[dict], topic: re.Pattern[str]) -> Iterator[dict]:
