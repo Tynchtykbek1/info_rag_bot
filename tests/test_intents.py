@@ -361,4 +361,4 @@ def test_selector_prompt_requires_refusal_for_context_less_messages():
 
     assert "стипендия ERSU" in _SYSTEM
     assert "обрывок переписки" in _SYSTEM
-    assert "При сомнении между answer и none выбирай none" in _SYSTEM
+    assert "При сомнении" not in _SYSTEM
