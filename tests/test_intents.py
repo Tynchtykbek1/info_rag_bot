@@ -342,3 +342,23 @@ def test_telegram_cards_mode_dispatches_intent_service(monkeypatch, tmp_path):
     assert calls[0][0] == settings.cards_path
     assert calls[0][2:] == ("llm", .9, .1)
     assert calls[1] == (settings.telegram_token, service)
+
+
+def test_llm_selection_cache_is_invalidated_when_prompt_changes(tmp_path, intents, monkeypatch):
+    import messina_info.intent_demo as demo
+
+    hits = [IntentHit(intent, .93) for intent in intents]
+    llm = FakeLLM('{"decision":"answer","intent_ids":["docs"]}')
+    assert LLMSelector(llm, cache_dir=tmp_path).select("документы?", hits) == Decision("answer", ("docs",))
+    monkeypatch.setattr(demo, "_PROMPT_VERSION", "changed-prompt")
+    monkeypatch.setattr(demo, "_SYSTEM", "changed prompt")
+    assert LLMSelector(llm, cache_dir=tmp_path).select("документы?", hits) == Decision("answer", ("docs",))
+    assert len(llm.calls) == 2
+
+
+def test_selector_prompt_requires_refusal_for_context_less_messages():
+    from messina_info.intent_demo import _SYSTEM
+
+    assert "стипендия ERSU" in _SYSTEM
+    assert "обрывок переписки" in _SYSTEM
+    assert "При сомнении между answer и none выбирай none" in _SYSTEM
