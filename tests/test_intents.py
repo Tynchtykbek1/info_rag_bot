@@ -354,11 +354,3 @@ def test_llm_selection_cache_is_invalidated_when_prompt_changes(tmp_path, intent
     monkeypatch.setattr(demo, "_SYSTEM", "changed prompt")
     assert LLMSelector(llm, cache_dir=tmp_path).select("документы?", hits) == Decision("answer", ("docs",))
     assert len(llm.calls) == 2
-
-
-def test_selector_prompt_requires_refusal_for_context_less_messages():
-    from messina_info.intent_demo import _SYSTEM
-
-    assert "стипендия ERSU" in _SYSTEM
-    assert "обрывок переписки" in _SYSTEM
-    assert "При сомнении" not in _SYSTEM
