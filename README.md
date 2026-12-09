@@ -221,7 +221,9 @@ python -X utf8 -m messina_info.cli cards-demo --selector llm
 
 For Telegram, set `BOT_MODE=cards` and run `messina-info-bot --selector top1`
 or `messina-info-bot --selector llm`. `MESSINA_INTENT_SELECTOR` sets the default.
-`MESSINA_INTENTS_PATH` overrides the catalogue path. `MESSINA_INTENT_MIN_SCORE`
+`MESSINA_INTENTS_PATH` overrides the catalogue path. Several catalogues are
+separated by `;` on Windows (`:` elsewhere), or passed as `--intents a.jsonl b.jsonl`;
+intent ids must be unique across them. `MESSINA_INTENT_MIN_SCORE`
 and `MESSINA_INTENT_MIN_MARGIN` configure the TopOne score and margin. The CLI
 also accepts `--intents`, `--min-score`, and `--min-margin`. The previous cards
 path and score options are aliases. Use an intent JSONL file and a normalized

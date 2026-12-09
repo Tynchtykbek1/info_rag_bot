@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, fields
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -130,3 +132,24 @@ def load_intents(path: Path = DEFAULT_INTENTS_PATH) -> tuple[Intent, ...]:
             if ref not in intents:
                 raise ValueError(f"{path}:{line_number}: unknown not_confused_with intent id: {ref}")
     return tuple(intent for _, intent in intents.values())
+
+
+def split_intent_paths(raw: str | Path) -> tuple[Path, ...]:
+    """Split a path setting; several catalogues are separated by os.pathsep (";" on Windows)."""
+    paths = tuple(Path(part.strip()) for part in str(raw).split(os.pathsep) if part.strip())
+    if not paths:
+        raise ValueError("No intent catalogue paths given")
+    return paths
+
+
+def load_catalogues(paths: Path | Sequence[Path]) -> tuple[Intent, ...]:
+    """Load one or several catalogues as one; intent ids must be unique across files."""
+    merged: dict[str, Intent] = {}
+    for path in (paths,) if isinstance(paths, Path) else paths:
+        for intent in load_intents(path):
+            if intent.intent_id in merged:
+                raise ValueError(f"{path}: intent id already used in another catalogue: {intent.intent_id}")
+            merged[intent.intent_id] = intent
+    if not merged:
+        raise ValueError("No intent catalogue paths given")
+    return tuple(merged.values())

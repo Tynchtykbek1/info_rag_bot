@@ -23,7 +23,7 @@ from .intent_demo import (
     DEFAULT_MIN_MARGIN, DEFAULT_MIN_SCORE, INTENTS_PATH_ENV, MIN_MARGIN_ENV, MIN_SCORE_ENV,
     SELECTOR_CHOICES, SELECTOR_ENV, build_intent_demo, parse_threshold,
 )
-from .intents import DEFAULT_INTENTS_PATH
+from .intents import DEFAULT_INTENTS_PATH, split_intent_paths
 from .retrieval import build_retrieval_index, load_retrieval_index
 from .reranking import (
     DEFAULT_ONNX_FILE,
@@ -188,8 +188,9 @@ def build_parser() -> argparse.ArgumentParser:
     ask.set_defaults(handler=_ask)
 
     cards = subparsers.add_parser("cards-demo", help="интерактивное демо черновых карточек")
-    cards.add_argument("--intents", "--cards", type=Path,
-                       default=os.getenv(INTENTS_PATH_ENV) or os.getenv(CARDS_PATH_ENV) or DEFAULT_INTENTS_PATH)
+    cards.add_argument("--intents", "--cards", type=Path, nargs="+", help="один или несколько каталогов JSONL",
+                       default=split_intent_paths(
+                           os.getenv(INTENTS_PATH_ENV) or os.getenv(CARDS_PATH_ENV) or DEFAULT_INTENTS_PATH))
     cards.add_argument("--min-score", type=parse_threshold,
                        default=os.getenv(MIN_SCORE_ENV) or os.getenv(CARDS_THRESHOLD_ENV) or DEFAULT_MIN_SCORE)
     cards.add_argument("--min-margin", type=parse_threshold, default=os.getenv(MIN_MARGIN_ENV) or DEFAULT_MIN_MARGIN)

@@ -19,7 +19,7 @@ def test_cards_mode_loads_only_its_own_settings() -> None:
         "MESSINA_RERANKER_BACKEND": "unused",
     })
     assert isinstance(settings, CardsBotSettings)
-    assert settings.cards_path == Path("data/draft.jsonl")
+    assert settings.cards_paths == (Path("data/draft.jsonl"),)
     assert settings.min_score == 0.9
     assert TOKEN not in repr(settings)
 

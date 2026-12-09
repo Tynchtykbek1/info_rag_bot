@@ -16,7 +16,7 @@ from .intent_demo import (
     DEFAULT_MIN_MARGIN, DEFAULT_MIN_SCORE, INTENTS_PATH_ENV, MIN_MARGIN_ENV, MIN_SCORE_ENV,
     SELECTOR_CHOICES, SELECTOR_ENV, parse_threshold,
 )
-from .intents import DEFAULT_INTENTS_PATH
+from .intents import DEFAULT_INTENTS_PATH, split_intent_paths
 from .llm import DEFAULT_GEMINI_MODEL, GEMINI_MODEL_ENV, GeminiProvider
 from .interpreter import GeminiMessageInterpreter
 from .rag import RAGService
@@ -43,7 +43,7 @@ class BotSettings:
 @dataclass(frozen=True)
 class CardsBotSettings:
     telegram_token: str = field(repr=False)
-    cards_path: Path
+    cards_paths: tuple[Path, ...]
     embedding_model: str
     min_score: float
     min_margin: float = DEFAULT_MIN_MARGIN
@@ -94,7 +94,8 @@ def load_bot_settings(environ: Mapping[str, str] | None = None) -> BotSettings |
             raise ValueError(f"{SELECTOR_ENV} must be top1 or llm")
         return CardsBotSettings(
             telegram_token=token,
-            cards_path=Path(_text(values, INTENTS_PATH_ENV, values.get(CARDS_PATH_ENV) or str(DEFAULT_INTENTS_PATH))),
+            cards_paths=split_intent_paths(
+                _text(values, INTENTS_PATH_ENV, values.get(CARDS_PATH_ENV) or str(DEFAULT_INTENTS_PATH))),
             embedding_model=_text(values, EMBEDDING_MODEL_ENV, DEFAULT_EMBEDDING_MODEL),
             min_score=parse_threshold(_text(values, MIN_SCORE_ENV, values.get(CARDS_THRESHOLD_ENV) or str(DEFAULT_MIN_SCORE))),
             min_margin=parse_threshold(_text(values, MIN_MARGIN_ENV, str(DEFAULT_MIN_MARGIN))),

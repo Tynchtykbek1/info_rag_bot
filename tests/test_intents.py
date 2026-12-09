@@ -1,5 +1,7 @@
 import json
+import os
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,7 +11,7 @@ from messina_info.intent_demo import (
     Decision, IntentDemo, IntentSelectionError, LLMSelector, TopOneSelector, validate_decision,
 )
 from messina_info.intent_retrieval import IntentHit, IntentIndex, aggregate_intents, reciprocal_rank_fusion
-from messina_info.intents import load_intents
+from messina_info.intents import load_catalogues, load_intents, split_intent_paths
 
 
 def intent_data(**overrides):
@@ -320,7 +322,7 @@ def test_cli_dispatches_intent_catalogue_and_selector(monkeypatch, tmp_path):
     monkeypatch.setattr("builtins.input", lambda _: "/exit")
     path = tmp_path / "intents.jsonl"
     assert cli.main(["cards-demo", "--intents", str(path), "--selector", "llm", "--min-margin", ".15"]) == 0
-    assert calls[0][0] == path
+    assert calls[0][0] == [path]
     assert calls[0][2] == "llm"
     assert calls[0][4] == .15
 
@@ -331,7 +333,7 @@ def test_telegram_cards_mode_dispatches_intent_service(monkeypatch, tmp_path):
 
     service = object()
     calls = []
-    settings = CardsBotSettings("123:token", tmp_path / "intents.jsonl", "fake-e5", .9, .1)
+    settings = CardsBotSettings("123:token", (tmp_path / "intents.jsonl",), "fake-e5", .9, .1)
     monkeypatch.setattr(telegram_bot, "load_local_dotenv", lambda: None)
     monkeypatch.setattr(telegram_bot, "load_bot_settings", lambda: settings)
     monkeypatch.setattr(telegram_bot, "build_intent_demo", lambda *args: calls.append(args) or service)
@@ -339,7 +341,7 @@ def test_telegram_cards_mode_dispatches_intent_service(monkeypatch, tmp_path):
         run_polling=lambda: calls.append((token, selected)),
     ))
     telegram_bot.main(["--selector", "llm"])
-    assert calls[0][0] == settings.cards_path
+    assert calls[0][0] == settings.cards_paths
     assert calls[0][2:] == ("llm", .9, .1)
     assert calls[1] == (settings.telegram_token, service)
 
@@ -354,3 +356,24 @@ def test_llm_selection_cache_is_invalidated_when_prompt_changes(tmp_path, intent
     monkeypatch.setattr(demo, "_SYSTEM", "changed prompt")
     assert LLMSelector(llm, cache_dir=tmp_path).select("документы?", hits) == Decision("answer", ("docs",))
     assert len(llm.calls) == 2
+
+
+def test_load_catalogues_merges_files(tmp_path):
+    first = write_intents(tmp_path / "first.jsonl", intent_data())
+    second = write_intents(tmp_path / "second.jsonl", intent_data(intent_id="grant", topic="scholarship"))
+    assert [intent.intent_id for intent in load_catalogues((first, second))] == ["docs", "grant"]
+    assert [intent.intent_id for intent in load_catalogues(first)] == ["docs"]
+
+
+def test_load_catalogues_rejects_ids_shared_between_files(tmp_path):
+    first = write_intents(tmp_path / "first.jsonl", intent_data())
+    second = write_intents(tmp_path / "second.jsonl", intent_data())
+    with pytest.raises(ValueError, match="already used in another catalogue: docs"):
+        load_catalogues((first, second))
+
+
+def test_split_intent_paths():
+    assert split_intent_paths(os.pathsep.join(["a.jsonl", " b.jsonl", ""])) == (Path("a.jsonl"), Path("b.jsonl"))
+    with pytest.raises(ValueError, match="No intent catalogue paths"):
+        split_intent_paths(os.pathsep)
+

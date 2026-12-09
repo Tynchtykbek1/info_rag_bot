@@ -208,7 +208,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         args = parser.parse_args(argv)
         try:
             service = build_intent_demo(
-                settings.cards_path, SentenceTransformerEmbeddingProvider(settings.embedding_model),
+                settings.cards_paths, SentenceTransformerEmbeddingProvider(settings.embedding_model),
                 args.selector, settings.min_score, settings.min_margin,
             )
         except ValueError as exc:

@@ -19,7 +19,7 @@ from .cards_demo import DEMO_NOTICE, STATUS_LABELS
 from .config import gemini_model
 from .embeddings import EmbeddingProvider
 from .intent_retrieval import DEFAULT_INTENT_LIMIT, IntentHit, IntentIndex
-from .intents import DATA_DIR, Intent, load_intents
+from .intents import DATA_DIR, Intent, load_catalogues
 
 
 DEFAULT_MIN_SCORE = .86
@@ -323,9 +323,9 @@ class IntentDemo:
 
 
 def build_intent_demo(
-    path: Path, embedder: EmbeddingProvider, selector_name: str, min_score: float, min_margin: float,
+    paths: Path | Sequence[Path], embedder: EmbeddingProvider, selector_name: str, min_score: float, min_margin: float,
 ) -> IntentDemo:
-    intents = load_intents(path)
+    intents = load_catalogues(paths)
     selector: IntentSelector
     if selector_name == "llm":
         from .llm import GeminiProvider
