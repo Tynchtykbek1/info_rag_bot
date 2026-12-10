@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, fields
+from dataclasses import MISSING, dataclass, fields
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
@@ -41,9 +41,12 @@ class Intent:
     clarifying_question: str | None
     existing_card_id: str | None
     sample_replies: tuple[str, ...]
+    checked_at: date | None = None  # when the answer was last compared with its sources
+    valid_until: date | None = None  # after this day the answer is shown with a staleness warning
 
 
 _FIELDS = {field.name for field in fields(Intent)}
+_REQUIRED_FIELDS = {field.name for field in fields(Intent) if field.default is MISSING}
 
 
 def _nonempty(value: object) -> bool:
@@ -53,7 +56,7 @@ def _nonempty(value: object) -> bool:
 def _parse_intent(row: object) -> Intent:
     if not isinstance(row, dict):
         raise ValueError("expected a JSON object")
-    if missing := _FIELDS - row.keys():
+    if missing := _REQUIRED_FIELDS - row.keys():
         raise ValueError(f"missing fields: {', '.join(sorted(missing))}")
     if row.keys() - _FIELDS:
         raise ValueError("unknown fields")
@@ -104,6 +107,17 @@ def _parse_intent(row: object) -> Intent:
         row[name] = parsed_date
     if row["first_seen"] > row["last_seen"]:
         raise ValueError("first_seen must be on or before last_seen")
+    for name in ("checked_at", "valid_until"):
+        value = row.get(name)
+        if value is None:
+            continue
+        try:
+            parsed_date = date.fromisoformat(value)
+            if parsed_date.isoformat() != value:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be a date in YYYY-MM-DD format or null") from None
+        row[name] = parsed_date
     return Intent(**row)
 
 

@@ -11,6 +11,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Sequence, Set
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal, Protocol
@@ -33,6 +34,7 @@ MIN_SCORE_ENV = "MESSINA_INTENT_MIN_SCORE"
 MIN_MARGIN_ENV = "MESSINA_INTENT_MIN_MARGIN"
 REFUSAL = "У меня нет проверенной информации по этому вопросу"
 NO_INFORMATION = "По этой теме пока нет информации."
+STALE_WARNING = "⚠️ Информация могла устареть: она действовала до {:%d.%m.%Y}. Проверьте на официальном сайте."
 GENERIC_CLARIFICATION = "Уточните, пожалуйста, что именно вы хотите узнать?"
 _SEPARATOR = "\n\n────────\n\n"
 
@@ -279,13 +281,17 @@ class LLMSelector:
                     self.cache_errors += 1
 
 
-def _format_intent(intent: Intent) -> str:
+def _format_intent(intent: Intent, today: date | None = None) -> str:
     if intent.status == "needs_answer" or intent.answer is None:
         return NO_INFORMATION
     date_range = f"{intent.first_seen:%d.%m.%Y} — {intent.last_seen:%d.%m.%Y}"
     answer = f"{intent.answer}\n\n{STATUS_LABELS[intent.status]}\nпо сообщениям за {date_range}"
+    if intent.checked_at:
+        answer += f"\nпроверено {intent.checked_at:%d.%m.%Y}"
     if intent.source_urls:
         answer += "\nИсточники\n" + "\n".join(intent.source_urls)
+    if intent.valid_until and (today or date.today()) > intent.valid_until:
+        answer = f"{STALE_WARNING.format(intent.valid_until)}\n\n{answer}"
     return answer
 
 

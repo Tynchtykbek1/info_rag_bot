@@ -1,6 +1,7 @@
 import json
 import os
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -376,4 +377,31 @@ def test_split_intent_paths():
     assert split_intent_paths(os.pathsep.join(["a.jsonl", " b.jsonl", ""])) == (Path("a.jsonl"), Path("b.jsonl"))
     with pytest.raises(ValueError, match="No intent catalogue paths"):
         split_intent_paths(os.pathsep)
+
+
+def test_freshness_dates_are_optional_and_parsed(tmp_path):
+    path = write_intents(tmp_path / "intents.jsonl", intent_data(checked_at="2026-12-10", valid_until="2027-06-30"))
+    intent, = load_intents(path)
+    assert (intent.checked_at, intent.valid_until) == (date(2026, 12, 10), date(2027, 6, 30))
+    plain, = load_intents(write_intents(tmp_path / "plain.jsonl", intent_data()))
+    assert (plain.checked_at, plain.valid_until) == (None, None)
+
+
+@pytest.mark.parametrize("name, value", [("checked_at", "10.12.2026"), ("valid_until", 2027)])
+def test_loader_rejects_invalid_freshness_dates(tmp_path, name, value):
+    path = write_intents(tmp_path / "intents.jsonl", intent_data(**{name: value}))
+    with pytest.raises(ValueError, match=f"{name} must be a date"):
+        load_intents(path)
+
+
+def test_answer_warns_only_after_valid_until(tmp_path):
+    from messina_info.intent_demo import _format_intent
+
+    path = write_intents(tmp_path / "intents.jsonl", intent_data(checked_at="2026-12-10", valid_until="2027-06-30"))
+    intent, = load_intents(path)
+    last_day = _format_intent(intent, today=date(2027, 6, 30))
+    expired = _format_intent(intent, today=date(2027, 7, 1))
+    assert "проверено 10.12.2026" in last_day and "могла устареть" not in last_day
+    assert expired.startswith("⚠️ Информация могла устареть: она действовала до 30.06.2027.")
+    assert expired.endswith(last_day)
 
