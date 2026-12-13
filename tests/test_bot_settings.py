@@ -3,13 +3,25 @@ from types import SimpleNamespace
 
 import pytest
 
-from messina_info.bot_settings import BotSettings, create_chat_service, load_bot_settings
+from messina_info.bot_settings import BotSettings, CardsBotSettings, create_chat_service, load_bot_settings
 from messina_info.embeddings import DEFAULT_EMBEDDING_MODEL
 from messina_info.llm import DEFAULT_GEMINI_MODEL
 from messina_info.reranking import DEFAULT_ONNX_FILE, DEFAULT_RERANKER_MODEL
 
 
 TOKEN = "123456:secret-token-value"
+
+
+def test_cards_mode_loads_only_its_own_settings() -> None:
+    settings = load_bot_settings({
+        "TELEGRAM_BOT_TOKEN": TOKEN, "BOT_MODE": "cards",
+        "MESSINA_CARDS_PATH": "data/draft.jsonl", "MESSINA_CARDS_MIN_SCORE": "0.9",
+        "MESSINA_RERANKER_BACKEND": "unused",
+    })
+    assert isinstance(settings, CardsBotSettings)
+    assert settings.cards_paths == (Path("data/draft.jsonl"),)
+    assert settings.min_score == 0.9
+    assert TOKEN not in repr(settings)
 
 
 def test_settings_defaults_and_secret_repr() -> None:
@@ -120,3 +132,11 @@ def test_service_factory_reports_index_failure_without_token(monkeypatch) -> Non
     with pytest.raises(RuntimeError, match="Cannot load retrieval index") as exc:
         create_chat_service(settings)
     assert TOKEN not in str(exc.value)
+
+
+def test_allowed_users_are_parsed_and_validated() -> None:
+    base = {"TELEGRAM_BOT_TOKEN": TOKEN, "BOT_MODE": "cards"}
+    assert load_bot_settings(base).allowed_users == frozenset()
+    assert load_bot_settings({**base, "MESSINA_ALLOWED_USERS": "11, 22,"}).allowed_users == {11, 22}
+    with pytest.raises(ValueError, match="numeric Telegram user ids"):
+        load_bot_settings({**base, "MESSINA_ALLOWED_USERS": "@name"})

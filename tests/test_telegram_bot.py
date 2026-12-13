@@ -6,6 +6,7 @@ import pytest
 from telegram.constants import ChatType
 from telegram.ext import CommandHandler, MessageHandler
 
+from messina_info.cards_demo import DEMO_NOTICE
 from messina_info.chat import ChatResult
 from messina_info.chat import ChatService
 from messina_info.followup import ContextualQuery
@@ -139,6 +140,22 @@ def test_group_message_never_calls_service() -> None:
     assert message.replies == ["Please use this bot in a private chat."]
 
 
+def test_cards_mode_uses_the_same_question_handler_and_labels_each_part() -> None:
+    channel = FakeService()
+    update, context, message = _objects(channel, text="Где взять бланк?")
+    calls = []
+
+    def reply(query):
+        calls.append(query)
+        return SimpleNamespace(text=f"{DEMO_NOTICE}\n\n" + "Ответ. " * 700)
+
+    context.application.bot_data["cards_demo"] = SimpleNamespace(reply=reply)
+    asyncio.run(handle_question(update, context))
+    assert calls == ["Где взять бланк?"] and not channel.reply_calls
+    assert len(message.replies) == 2
+    assert all(part.startswith(DEMO_NOTICE) and len(part) <= 4000 for part in message.replies)
+
+
 def test_cyrillic_fallback_language_and_explicit_language_priority() -> None:
     service = FakeService(); update, context, _ = _objects(service, text="Когда срок?", language_code="de")
     asyncio.run(handle_question(update, context))
@@ -211,3 +228,19 @@ def test_unexpected_error_is_safe_and_typing_stops(monkeypatch, caplog) -> None:
     assert stopped == [True]
     assert message.replies == ["A temporary error occurred. Please try again later."]
     assert secret_question not in caplog.text and TOKEN not in caplog.text
+
+
+@pytest.mark.parametrize("allowed, user_id, passes", [(None, 5, True), ({5}, 5, True), ({5}, 6, False)])
+def test_closed_test_allowlist(allowed, user_id, passes) -> None:
+    from messina_info.telegram_bot import _allowed
+
+    sent: list[str] = []
+
+    async def reply_text(text: str) -> None:
+        sent.append(text)
+
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=user_id),
+                             effective_message=SimpleNamespace(reply_text=reply_text))
+    context = SimpleNamespace(application=SimpleNamespace(bot_data={"allowed_users": allowed} if allowed else {}))
+    assert asyncio.run(_allowed(update, context)) is passes
+    assert bool(sent) is not passes and (passes or str(user_id) in sent[0])

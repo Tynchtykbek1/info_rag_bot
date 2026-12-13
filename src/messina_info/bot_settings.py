@@ -9,8 +9,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .cards_demo import CARDS_PATH_ENV, CARDS_THRESHOLD_ENV
 from .chat import ChatService
 from .embeddings import DEFAULT_EMBEDDING_MODEL, EMBEDDING_MODEL_ENV, SentenceTransformerEmbeddingProvider
+from .intent_demo import (
+    DEFAULT_MIN_MARGIN, DEFAULT_MIN_SCORE, INTENTS_PATH_ENV, MIN_MARGIN_ENV, MIN_SCORE_ENV,
+    SELECTOR_CHOICES, SELECTOR_ENV, parse_threshold,
+)
+from .intents import DEFAULT_INTENTS_PATH, split_intent_paths
 from .llm import DEFAULT_GEMINI_MODEL, GEMINI_MODEL_ENV, GeminiProvider
 from .interpreter import GeminiMessageInterpreter
 from .rag import RAGService
@@ -32,6 +38,17 @@ class BotSettings:
     reranker_file: str | None
     candidate_k: int
     reranker_batch_size: int
+
+
+@dataclass(frozen=True)
+class CardsBotSettings:
+    telegram_token: str = field(repr=False)
+    cards_paths: tuple[Path, ...]
+    embedding_model: str
+    min_score: float
+    min_margin: float = DEFAULT_MIN_MARGIN
+    selector: str = "top1"
+    allowed_users: frozenset[int] = frozenset()  # empty: everyone
 
 
 def _text(values: Mapping[str, str], name: str, default: str | None = None) -> str:
@@ -68,9 +85,34 @@ def _positive_float(values: Mapping[str, str], name: str, default: float) -> flo
     return value
 
 
-def load_bot_settings(environ: Mapping[str, str] | None = None) -> BotSettings:
+def _user_ids(values: Mapping[str, str], name: str) -> frozenset[int]:
+    raw = values.get(name, "")
+    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    if any(re.fullmatch(r"[0-9]+", part) is None for part in parts):
+        raise ValueError(f"{name} must be a comma-separated list of numeric Telegram user ids")
+    return frozenset(int(part) for part in parts)
+
+
+def load_bot_settings(environ: Mapping[str, str] | None = None) -> BotSettings | CardsBotSettings:
     values = os.environ if environ is None else environ
     token = _text(values, "TELEGRAM_BOT_TOKEN")
+    mode = _text(values, "BOT_MODE", "channel")
+    if mode == "cards":
+        selector = _text(values, SELECTOR_ENV, "top1")
+        if selector not in SELECTOR_CHOICES:
+            raise ValueError(f"{SELECTOR_ENV} must be top1 or llm")
+        return CardsBotSettings(
+            telegram_token=token,
+            cards_paths=split_intent_paths(
+                _text(values, INTENTS_PATH_ENV, values.get(CARDS_PATH_ENV) or str(DEFAULT_INTENTS_PATH))),
+            embedding_model=_text(values, EMBEDDING_MODEL_ENV, DEFAULT_EMBEDDING_MODEL),
+            min_score=parse_threshold(_text(values, MIN_SCORE_ENV, values.get(CARDS_THRESHOLD_ENV) or str(DEFAULT_MIN_SCORE))),
+            min_margin=parse_threshold(_text(values, MIN_MARGIN_ENV, str(DEFAULT_MIN_MARGIN))),
+            selector=selector,
+            allowed_users=_user_ids(values, "MESSINA_ALLOWED_USERS"),
+        )
+    if mode != "channel":
+        raise ValueError("BOT_MODE must be channel or cards")
     backend = _text(values, "MESSINA_RERANKER_BACKEND", "onnx")
     if backend not in {"onnx", "torch"}:
         raise ValueError("MESSINA_RERANKER_BACKEND must be onnx or torch")
