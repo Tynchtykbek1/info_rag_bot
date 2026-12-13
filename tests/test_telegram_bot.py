@@ -228,3 +228,19 @@ def test_unexpected_error_is_safe_and_typing_stops(monkeypatch, caplog) -> None:
     assert stopped == [True]
     assert message.replies == ["A temporary error occurred. Please try again later."]
     assert secret_question not in caplog.text and TOKEN not in caplog.text
+
+
+@pytest.mark.parametrize("allowed, user_id, passes", [(None, 5, True), ({5}, 5, True), ({5}, 6, False)])
+def test_closed_test_allowlist(allowed, user_id, passes) -> None:
+    from messina_info.telegram_bot import _allowed
+
+    sent: list[str] = []
+
+    async def reply_text(text: str) -> None:
+        sent.append(text)
+
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=user_id),
+                             effective_message=SimpleNamespace(reply_text=reply_text))
+    context = SimpleNamespace(application=SimpleNamespace(bot_data={"allowed_users": allowed} if allowed else {}))
+    assert asyncio.run(_allowed(update, context)) is passes
+    assert bool(sent) is not passes and (passes or str(user_id) in sent[0])

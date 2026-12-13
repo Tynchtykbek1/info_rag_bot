@@ -48,6 +48,7 @@ class CardsBotSettings:
     min_score: float
     min_margin: float = DEFAULT_MIN_MARGIN
     selector: str = "top1"
+    allowed_users: frozenset[int] = frozenset()  # empty: everyone
 
 
 def _text(values: Mapping[str, str], name: str, default: str | None = None) -> str:
@@ -84,6 +85,14 @@ def _positive_float(values: Mapping[str, str], name: str, default: float) -> flo
     return value
 
 
+def _user_ids(values: Mapping[str, str], name: str) -> frozenset[int]:
+    raw = values.get(name, "")
+    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    if any(re.fullmatch(r"[0-9]+", part) is None for part in parts):
+        raise ValueError(f"{name} must be a comma-separated list of numeric Telegram user ids")
+    return frozenset(int(part) for part in parts)
+
+
 def load_bot_settings(environ: Mapping[str, str] | None = None) -> BotSettings | CardsBotSettings:
     values = os.environ if environ is None else environ
     token = _text(values, "TELEGRAM_BOT_TOKEN")
@@ -100,6 +109,7 @@ def load_bot_settings(environ: Mapping[str, str] | None = None) -> BotSettings |
             min_score=parse_threshold(_text(values, MIN_SCORE_ENV, values.get(CARDS_THRESHOLD_ENV) or str(DEFAULT_MIN_SCORE))),
             min_margin=parse_threshold(_text(values, MIN_MARGIN_ENV, str(DEFAULT_MIN_MARGIN))),
             selector=selector,
+            allowed_users=_user_ids(values, "MESSINA_ALLOWED_USERS"),
         )
     if mode != "channel":
         raise ValueError("BOT_MODE must be channel or cards")

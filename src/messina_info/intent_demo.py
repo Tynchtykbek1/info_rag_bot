@@ -11,7 +11,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Sequence, Set
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal, Protocol
@@ -35,6 +35,7 @@ MIN_MARGIN_ENV = "MESSINA_INTENT_MIN_MARGIN"
 REFUSAL = "У меня нет проверенной информации по этому вопросу"
 NO_INFORMATION = "По этой теме пока нет информации."
 STALE_WARNING = "⚠️ Информация могла устареть: она действовала до {:%d.%m.%Y}. Проверьте на официальном сайте."
+UNAVAILABLE = "Сервис временно недоступен, поэтому я не смог подобрать ответ. Попробуйте позже."
 GENERIC_CLARIFICATION = "Уточните, пожалуйста, что именно вы хотите узнать?"
 _SEPARATOR = "\n\n────────\n\n"
 
@@ -285,7 +286,10 @@ def _format_intent(intent: Intent, today: date | None = None) -> str:
     if intent.status == "needs_answer" or intent.answer is None:
         return NO_INFORMATION
     date_range = f"{intent.first_seen:%d.%m.%Y} — {intent.last_seen:%d.%m.%Y}"
-    answer = f"{intent.answer}\n\n{STATUS_LABELS[intent.status]}\nпо сообщениям за {date_range}"
+    label = STATUS_LABELS[intent.status]
+    if intent.status == "unverified" and intent.topic == "scholarship":
+        label = "Не проверено, уточните в CAF или ERSU"
+    answer = f"{intent.answer}\n\n{label}\nпо сообщениям за {date_range}"
     if intent.checked_at:
         answer += f"\nпроверено {intent.checked_at:%d.%m.%Y}"
     if intent.source_urls:
@@ -305,18 +309,29 @@ class IntentReply:
 class IntentDemo:
     def __init__(
         self, index: IntentIndex, selector: IntentSelector, *, unanswered_path: Path = DATA_DIR / "unanswered.jsonl",
+        answers_path: Path | None = None,
     ) -> None:
         self.index = index
         self.selector = selector
         self.unanswered_path = unanswered_path
+        self.answers_path = answers_path
 
     def reply(self, question: str) -> IntentReply:
         k = self.selector.candidate_limit if isinstance(self.selector, LLMSelector) else DEFAULT_INTENT_LIMIT
         hits = self.index.rank(question, include_baselines=False, k=k).rankings["hybrid"]
-        decision = self.selector.select(question, hits)
+        unavailable = False
+        if isinstance(self.selector, LLMSelector):
+            try:
+                decision = self.selector.select_strict(question, hits)
+            except IntentSelectionError:
+                decision, unavailable = NONE, True
+        else:
+            decision = self.selector.select(question, hits)
         candidates = {hit.intent.intent_id: hit.intent for hit in hits}
         selected = [candidates[intent_id] for intent_id in decision.intent_ids]
-        if decision.kind == "none":
+        if unavailable:
+            text = UNAVAILABLE
+        elif decision.kind == "none":
             self.unanswered_path.parent.mkdir(parents=True, exist_ok=True)
             with self.unanswered_path.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps({"question": question}, ensure_ascii=False) + "\n")
@@ -325,7 +340,21 @@ class IntentDemo:
             text = selected[0].clarifying_question or GENERIC_CLARIFICATION
         else:
             text = _SEPARATOR.join(_format_intent(intent) for intent in selected[:2])
+        self._log_answer(question, "unavailable" if unavailable else decision.kind, decision.intent_ids)
         return IntentReply(f"{DEMO_NOTICE}\n\n{text}", decision, hits)
+
+    def _log_answer(self, question: str, kind: str, intent_ids: tuple[str, ...]) -> None:
+        """Keep question and chosen cards, without any user identifier, to judge answers later."""
+        if self.answers_path is None:
+            return
+        row = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "question": question,
+               "decision": kind, "intent_ids": list(intent_ids)}
+        try:
+            self.answers_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.answers_path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # a full disk must not stop the answer
 
 
 def build_intent_demo(
@@ -341,4 +370,4 @@ def build_intent_demo(
         selector = TopOneSelector(min_score, min_margin)
     else:
         raise ValueError("Выберите селектор top1 или llm")
-    return IntentDemo(IntentIndex(intents, embedder), selector)
+    return IntentDemo(IntentIndex(intents, embedder), selector, answers_path=DATA_DIR / "answers.jsonl")

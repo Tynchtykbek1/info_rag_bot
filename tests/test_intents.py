@@ -405,3 +405,17 @@ def test_answer_warns_only_after_valid_until(tmp_path):
     assert expired.startswith("⚠️ Информация могла устареть: она действовала до 30.06.2027.")
     assert expired.endswith(last_day)
 
+
+@pytest.mark.parametrize("reply, expected", [(TimeoutError("synthetic"), True), ('{"decision":"none","intent_ids":[]}', False)])
+def test_demo_says_unavailable_instead_of_refusing_on_provider_failure(tmp_path, intents, reply, expected):
+    from messina_info.intent_demo import REFUSAL, UNAVAILABLE
+
+    index = IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path / "vectors")
+    selector = LLMSelector(FakeLLM(reply), cache_dir=tmp_path / "selections", max_retries=0)
+    unanswered, answers = tmp_path / "unanswered.jsonl", tmp_path / "answers.jsonl"
+    text = IntentDemo(index, selector, unanswered_path=unanswered, answers_path=answers).reply("Документы?").text
+    assert (UNAVAILABLE in text) is expected and (REFUSAL in text) is not expected
+    assert unanswered.exists() is not expected
+    row = json.loads(answers.read_text(encoding="utf-8"))
+    assert row["decision"] == ("unavailable" if expected else "none")
+    assert set(row) == {"at", "question", "decision", "intent_ids"}

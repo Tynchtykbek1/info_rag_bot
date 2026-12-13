@@ -67,10 +67,25 @@ async def _private(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     return False
 
 
+async def _allowed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    allowed = context.application.bot_data.get("allowed_users")
+    user_id = getattr(update.effective_user, "id", None)
+    if not allowed or user_id in allowed:
+        return True
+    if update.effective_message is not None:
+        await update.effective_message.reply_text(
+            f"Бот пока в закрытом тесте. Чтобы получить доступ, передайте организатору ваш номер: {user_id}",
+        )
+    return False
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if await _private(update, context):
+    if await _private(update, context) and await _allowed(update, context):
         help_text = (
-            f"{DEMO_NOTICE}\n\nЗадайте вопрос о студенческом ВНЖ в Мессине. Каждый вопрос обрабатывается отдельно."
+            f"{DEMO_NOTICE}\n\nЗадайте вопрос о студенческом ВНЖ в Мессине или о стипендии ERSU. "
+            "Каждый вопрос обрабатывается отдельно, поэтому пишите его полностью.\n\n"
+            "Это тест: текст вопросов и ответ бота сохраняются без вашего имени, чтобы находить ошибки. "
+            "Не пишите личные данные (номера документов, адреса, телефоны)."
             if _cards_service(context) is not None else _HELP[_language(update, context)]
         )
         await update.effective_message.reply_text(help_text)
@@ -141,7 +156,7 @@ def split_message(text: str, max_length: int = 4000) -> list[str]:
 
 
 async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await _private(update, context):
+    if not await _private(update, context) or not await _allowed(update, context):
         return
     cards = _cards_service(context)
     language = "ru" if cards is not None else _language(update, context)
@@ -215,4 +230,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             raise SystemExit(f"Ошибка запуска демо. {exc}") from None
     else:
         service = create_chat_service(settings)
-    build_application(settings.telegram_token, service).run_polling()
+    application = build_application(settings.telegram_token, service)
+    if isinstance(settings, CardsBotSettings):
+        if settings.allowed_users:
+            application.bot_data["allowed_users"] = settings.allowed_users
+        else:
+            logger.warning("MESSINA_ALLOWED_USERS is empty: anyone who finds the bot can use the Gemini quota")
+    application.run_polling()

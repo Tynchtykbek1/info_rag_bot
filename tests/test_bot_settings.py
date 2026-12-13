@@ -132,3 +132,11 @@ def test_service_factory_reports_index_failure_without_token(monkeypatch) -> Non
     with pytest.raises(RuntimeError, match="Cannot load retrieval index") as exc:
         create_chat_service(settings)
     assert TOKEN not in str(exc.value)
+
+
+def test_allowed_users_are_parsed_and_validated() -> None:
+    base = {"TELEGRAM_BOT_TOKEN": TOKEN, "BOT_MODE": "cards"}
+    assert load_bot_settings(base).allowed_users == frozenset()
+    assert load_bot_settings({**base, "MESSINA_ALLOWED_USERS": "11, 22,"}).allowed_users == {11, 22}
+    with pytest.raises(ValueError, match="numeric Telegram user ids"):
+        load_bot_settings({**base, "MESSINA_ALLOWED_USERS": "@name"})
