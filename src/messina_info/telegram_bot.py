@@ -39,13 +39,15 @@ def _language(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Language:
     selected = context.chat_data.get("language")
     if selected in _SUPPORTED_LANGUAGES:
         return cast(Language, selected)
+    # The script of the message itself beats the Telegram client language: many
+    # students keep the app in English but write in Russian.
+    text = getattr(update.effective_message, "text", None) or ""
+    if any("а" <= char.lower() <= "я" or char.lower() == "ё" for char in text):
+        return "ru"
     user_code = (getattr(update.effective_user, "language_code", None) or "").lower()
     for language in ("ru", "en", "it"):
         if user_code.startswith(language):
             return cast(Language, language)
-    text = getattr(update.effective_message, "text", None) or ""
-    if any("а" <= char.lower() <= "я" or char.lower() == "ё" for char in text):
-        return "ru"
     return "en"
 
 

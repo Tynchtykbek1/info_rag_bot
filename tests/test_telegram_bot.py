@@ -165,6 +165,15 @@ def test_cyrillic_fallback_language_and_explicit_language_priority() -> None:
     assert service.reply_calls[-1]["language"] == "it"
 
 
+def test_cyrillic_message_beats_english_client_language() -> None:
+    service = FakeService(); update, context, _ = _objects(service, text="Какие документы нужны?", language_code="en")
+    asyncio.run(handle_question(update, context))
+    assert service.reply_calls[-1]["language"] == "ru"
+    latin = FakeService(); update, context, _ = _objects(latin, text="Which documents?", language_code="ru")
+    asyncio.run(handle_question(update, context))
+    assert latin.reply_calls[-1]["language"] == "ru"  # no Cyrillic: client language still decides
+
+
 def test_answer_format_deduplicates_sources_and_fallback_has_no_sources() -> None:
     first = AnswerSource("a", 1, 1, None, "en", "https://t.me/source/1")
     second = AnswerSource("b", 1, 2, None, "en", "https://t.me/source/1")
