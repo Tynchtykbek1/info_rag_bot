@@ -98,13 +98,15 @@ def _user_ids(values: Mapping[str, str], name: str) -> frozenset[int]:
 
 
 EXPERIENCE_CARDS_ENV = "MESSINA_EXPERIENCE_CARDS"
-DEFAULT_EXPERIENCE_CARDS = (DATA_DIR / "intents_permesso_v1.jsonl", DATA_DIR / "intents_scholarship_v1.jsonl")
+DEFAULT_EXPERIENCE_CARDS = (DATA_DIR / "intents_permesso_v1.jsonl", DATA_DIR / "intents_scholarship_v1.jsonl",
+                            DATA_DIR / "intents_contacts_v1.jsonl")
 
 
 def _experience_paths(values: Mapping[str, str]) -> tuple[Path, ...]:
     raw = values.get(EXPERIENCE_CARDS_ENV)
     if raw is None or not raw.strip():
-        return DEFAULT_EXPERIENCE_CARDS
+        # data/ is not in git: use whichever local catalogues exist.
+        return tuple(path for path in DEFAULT_EXPERIENCE_CARDS if path.exists())
     if raw.strip().lower() == "none":
         return ()
     return split_intent_paths(raw)

@@ -125,3 +125,17 @@ def test_reply_marks_card_sources_without_fake_links():
     text = format_chat_result(_result(sources=(card, post)), "ru")
     assert "• опыт студентов из группы (неофициально)" in text and "• https://t.me/MessinaInfo/2" in text
     assert format_chat_result(_result(sources=(card,)), "en").endswith("students' experience from the group (unofficial)")
+
+
+def test_default_experience_catalogues_load_together():
+    from messina_info.bot_settings import DEFAULT_EXPERIENCE_CARDS
+    from messina_info.experience_cards import usable
+    from messina_info.intents import load_catalogues
+    if not all(path.exists() for path in DEFAULT_EXPERIENCE_CARDS):
+        pytest.skip("private data/ catalogues are not in git")
+    cards = load_catalogues(DEFAULT_EXPERIENCE_CARDS)
+    contacts = [card for card in cards if card.topic == "contacts"]
+    assert len(contacts) >= 10 and all(usable(card) for card in contacts)
+    # Contacts are organisations only: no private mobile numbers (+39 3xx) of students or drivers.
+    import re
+    assert not any(re.search(r"\+?39\s?3\d{2}", card.answer) for card in contacts)

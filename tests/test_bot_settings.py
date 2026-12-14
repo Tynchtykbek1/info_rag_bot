@@ -116,6 +116,7 @@ def test_service_factory_creates_each_dependency_once(monkeypatch, tmp_path: Pat
     settings = load_bot_settings({
         "TELEGRAM_BOT_TOKEN": TOKEN,
         "MESSINA_DATABASE_PATH": str(tmp_path / "chat.db"),
+        "MESSINA_EXPERIENCE_CARDS": str(tmp_path / "cards.jsonl"),
     })
 
     result = create_chat_service(settings)
@@ -125,14 +126,15 @@ def test_service_factory_creates_each_dependency_once(monkeypatch, tmp_path: Pat
     assert calls["rag"][0][1]["candidate_k"] == 15
     assert calls["rag"][0][1]["reranker_batch_size"] == 8
     (cards, paths), embedding = calls["experience"][0][0]
-    assert paths == module.DEFAULT_EXPERIENCE_CARDS and embedding is calls["embedding"][0][2]
+    assert paths == (tmp_path / "cards.jsonl",) and embedding is calls["embedding"][0][2]
     assert calls["rag"][0][1]["experience_cards"] is calls["experience"][0][2]
 
 
 def test_experience_cards_setting_defaults_disables_and_overrides(tmp_path: Path) -> None:
     import messina_info.bot_settings as module
     base = {"TELEGRAM_BOT_TOKEN": TOKEN}
-    assert load_bot_settings(base).experience_cards_paths == module.DEFAULT_EXPERIENCE_CARDS
+    existing = tuple(path for path in module.DEFAULT_EXPERIENCE_CARDS if path.exists())
+    assert load_bot_settings(base).experience_cards_paths == existing
     assert load_bot_settings({**base, "MESSINA_EXPERIENCE_CARDS": "none"}).experience_cards_paths == ()
     custom = load_bot_settings({**base, "MESSINA_EXPERIENCE_CARDS": str(tmp_path / "c.jsonl"),
                                 "MESSINA_EXPERIENCE_MIN_SCORE": "0.7"})
