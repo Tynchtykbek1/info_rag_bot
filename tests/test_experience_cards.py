@@ -30,8 +30,11 @@ def cards(tmp_path):
 
 
 class FakeIndex:
-    def __init__(self, hits):
-        self.hits, self.calls = hits, []
+    def __init__(self, hits, cosine=None):
+        self.hits, self.calls, self.cosine = hits, [], cosine or {}
+
+    def max_cosine(self, question):
+        return self.cosine
 
     def rank(self, question, *, include_baselines, k):
         self.calls.append((question, include_baselines, k))
@@ -139,3 +142,30 @@ def test_default_experience_catalogues_load_together():
     # Contacts are organisations only: no private mobile numbers (+39 3xx) of students or drivers.
     import re
     assert not any(re.search(r"\+?39\s?3\d{2}", card.answer) for card in contacts)
+
+
+def test_cosine_gate_drops_semantically_distant_cards(cards):
+    by_id = _by_id(cards)
+    index = FakeIndex([IntentHit(by_id["renewal"], .99), IntentHit(by_id["docs"], .95)],
+                      cosine={"renewal": .91, "docs": .80})
+    found = ExperienceCardRetriever(cards, index, min_cosine=.85).search("q", today=TODAY)
+    assert [result.document.card_id for result in found] == ["renewal"]
+    assert len(ExperienceCardRetriever(cards, index).search("q", today=TODAY)) == 2  # gate off by default
+
+
+class _Embedder:
+    model_name = "fake-cosine"
+    dimension = 2
+
+    def encode(self, texts):
+        import numpy as np
+        return np.array([[1.0, 0.0] if "внж" in text else [0.0, 1.0] for text in texts])
+
+
+def test_intent_index_max_cosine_is_per_intent(cards, tmp_path):
+    from messina_info.intent_retrieval import IntentIndex
+    usable_cards = [card for card in cards if card.answer]
+    renewal = usable_cards[0].__class__(**{**usable_cards[0].__dict__, "examples": ("продление внж", "вопрос")})
+    index = IntentIndex([renewal, usable_cards[1]], _Embedder(), cache_dir=tmp_path)
+    best = index.max_cosine("внж")
+    assert best["renewal"] == pytest.approx(1.0) and best["docs"] == pytest.approx(0.0)

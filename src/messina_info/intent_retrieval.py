@@ -126,6 +126,20 @@ class IntentIndex:
                 timings[f"{mode}_aggregation"] = perf_counter() - start
         return IntentRankings(rankings, timings)
 
+    def max_cosine(self, question: str) -> dict[str, float]:
+        """Best example cosine per intent: an absolute relevance signal.
+
+        Hybrid scores are rank-based (the top hit is always near 1), so they
+        cannot tell an off-topic question from a real match.
+        """
+        vector, = normalize_vectors(self._embedder.encode(prepare_e5_queries([question])), expected_rows=1)
+        cosine = self._examples @ vector
+        best: dict[str, float] = {}
+        for owner, value in zip(self._owners.tolist(), cosine.tolist()):
+            intent_id = self.intents[owner].intent_id
+            best[intent_id] = max(best.get(intent_id, -1.0), value)
+        return best
+
     def _fused_intents(self, *rankings: Sequence[int], k: int) -> tuple[IntentHit, ...]:
         maximum = len(rankings) * (1 + TOP_EXAMPLE_BONUS) / (RRF_K + 1)
         scores = {index: score / maximum for index, score in reciprocal_rank_fusion(*rankings).items()}

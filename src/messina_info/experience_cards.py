@@ -23,6 +23,9 @@ from .intents import Intent
 EXPERIENCE_KIND = "student_experience"
 DEFAULT_MIN_SCORE = 0.6
 DEFAULT_MAX_CARDS = 2
+# Off-topic group questions still get a hybrid top hit near 1, so a card must
+# also be semantically close. None disables the gate.
+DEFAULT_MIN_COSINE: float | None = None
 _USABLE = {"official", "student_experience"}
 
 
@@ -77,23 +80,28 @@ class ExperienceCardRetriever:
         *,
         min_score: float = DEFAULT_MIN_SCORE,
         max_cards: int = DEFAULT_MAX_CARDS,
+        min_cosine: float | None = DEFAULT_MIN_COSINE,
     ) -> None:
-        if not 0 <= min_score <= 2 or max_cards < 1:
+        if not 0 <= min_score <= 2 or max_cards < 1 or (min_cosine is not None and not -1 <= min_cosine <= 1):
             raise ValueError("invalid experience card limits")
         self.index = index
         self.min_score = min_score
+        self.min_cosine = min_cosine
         self.max_cards = max_cards
         # Negative message ids never collide with channel posts in build_context.
         self._ids = {intent.intent_id: -(number + 1) for number, intent in enumerate(intents)}
 
     def search(self, query: str, *, today: date) -> list[CardResult]:
         rankings = self.index.rank(query, include_baselines=False, k=self.max_cards + 3)
+        cosine = self.index.max_cosine(query) if self.min_cosine is not None else {}
         results: list[CardResult] = []
         for hit in rankings.rankings["hybrid"]:
             if len(results) >= self.max_cards or hit.score < self.min_score:
                 break
             intent = hit.intent
             if not usable(intent) or intent.intent_id not in self._ids:
+                continue
+            if self.min_cosine is not None and cosine.get(intent.intent_id, -1.0) < self.min_cosine:
                 continue
             results.append(CardResult(
                 CardDocument(
@@ -112,10 +120,10 @@ class ExperienceCardRetriever:
 
 def build_experience_retriever(
     intents: Sequence[Intent], embedder, *, min_score: float = DEFAULT_MIN_SCORE,
-    max_cards: int = DEFAULT_MAX_CARDS,
+    max_cards: int = DEFAULT_MAX_CARDS, min_cosine: float | None = DEFAULT_MIN_COSINE,
 ) -> ExperienceCardRetriever | None:
     cards = [intent for intent in intents if usable(intent)]
     if not cards:
         return None
     return ExperienceCardRetriever(cards, IntentIndex(cards, embedder),
-                                   min_score=min_score, max_cards=max_cards)
+                                   min_score=min_score, max_cards=max_cards, min_cosine=min_cosine)
