@@ -51,7 +51,10 @@ _NEUTRAL = {
     "en": "Feel free to ask about UniME or ERSU.",
     "it": "Scrivimi se hai domande su UniME o ERSU.",
 }
-_FILLERS = {"окей", "ок", "ладно", "хорошо", "okay", "ok", "va", "bene", "большое"}
+_FILLERS = {"окей", "ок", "ладно", "хорошо", "okay", "ok", "va", "bene", "большое",
+            # Seen in the student group around greetings and thanks.
+            "всем", "ребят", "ребята", "народ", "понял", "поняла", "понятно", "ясно",
+            "everyone", "guys", "all", "so", "much", "mille", "tante", "tutti"}
 _THANKS = {"спасибо", "благодарю", "спс", "thanks", "thank", "you", "grazie"}
 _FAREWELLS = {"пока", "bye", "goodbye", "arrivederci"}
 _GREETINGS = {"привет", "приветик", "здарова", "hello", "hi", "hey", "ciao", "salve", "buongiorno"}

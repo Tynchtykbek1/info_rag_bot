@@ -152,6 +152,30 @@ def test_filler_thanks_are_local_and_have_thanks_subtype(tmp_path, language, que
     assert interpreter.calls == [] and rag.calls == []
 
 
+@pytest.mark.parametrize(("language", "query", "kind"), [
+    ("ru", "Всем привет!", SmallTalkKind.GREETING),
+    ("ru", "привет ребята", SmallTalkKind.GREETING),
+    ("ru", "Ок понял, спасибо", SmallTalkKind.THANKS),
+    ("ru", "понятно, спасибо большое", SmallTalkKind.THANKS),
+    ("en", "hi guys", SmallTalkKind.GREETING),
+    ("en", "thank you so much", SmallTalkKind.THANKS),
+    ("it", "grazie mille", SmallTalkKind.THANKS),
+    ("it", "ciao a tutti", None),
+])
+def test_group_small_talk_with_fillers_is_local(language, query, kind):
+    # Real group phrasings from eval/group_questions_v1.jsonl; "a" is not a filler.
+    result = route_message(query, language)
+    if kind is None:
+        assert result.route == MessageRoute.DOMAIN_QUERY
+    else:
+        assert (result.route, result.small_talk_kind) == (MessageRoute.SMALL_TALK, kind)
+
+
+@pytest.mark.parametrize("query", ["Всем привет, когда стипендия?", "ребята, где менза?", "понял, а где ISEE?"])
+def test_fillers_do_not_hide_domain_questions(query):
+    assert route_message(query, "ru").route == MessageRoute.DOMAIN_QUERY
+
+
 @pytest.mark.parametrize("query", ["Спасибо, а когда выплата?", "окей спасибо, когда ERSU?",
                                     "okay thanks, when is ERSU due?", "va bene grazie, quando ERSU?"])
 def test_thanks_with_domain_question_stays_domain(tmp_path, query):
