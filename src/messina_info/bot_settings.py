@@ -99,7 +99,7 @@ def _user_ids(values: Mapping[str, str], name: str) -> frozenset[int]:
 
 EXPERIENCE_CARDS_ENV = "MESSINA_EXPERIENCE_CARDS"
 DEFAULT_EXPERIENCE_CARDS = (DATA_DIR / "intents_permesso_v1.jsonl", DATA_DIR / "intents_scholarship_v1.jsonl",
-                            DATA_DIR / "intents_contacts_v1.jsonl")
+                            DATA_DIR / "intents_contacts_v1.jsonl", DATA_DIR / "intents_gaps_v1.jsonl")
 
 
 def _experience_paths(values: Mapping[str, str]) -> tuple[Path, ...]:
