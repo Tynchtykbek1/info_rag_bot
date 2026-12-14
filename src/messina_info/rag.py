@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Callable, Literal, Sequence
+from typing import Any, Callable, Literal, Protocol, Sequence
 
 from .context import ContextSource, build_context
 from .contextual_retrieval import contextual_rerank_search
@@ -13,6 +13,10 @@ from .followup import ContextualQuery
 from .llm import LLMProvider
 from .reranking import Reranker, rerank_search
 from .retrieval import RetrievalIndex
+
+
+class ExperienceSearch(Protocol):
+    def search(self, query: str, *, today: date) -> Sequence[Any]: ...
 
 
 Language = Literal["ru", "en", "it"]
@@ -43,6 +47,11 @@ Words like "today", "tomorrow" or "now" inside a source refer to that source's o
 date, not to TODAY. If a source names an earlier academic year (for example 2024/25),
 say which year the information is for instead of presenting it as current.
 Do not write TODAY's date itself in the answer.
+Sources marked STUDENT EXPERIENCE CARD summarise what students told each other in
+their group chat. They are unofficial: when your answer relies on one, say so
+briefly (in Russian: "по опыту студентов из группы") and mention that details may
+have changed. If an official channel source conflicts with a card, prefer the
+channel source and mention the difference.
 Every factual answer must cite at least one supplied source ID.
 Return only the requested structured response; reason is a short technical evidence assessment."""
 
@@ -55,6 +64,7 @@ class AnswerSource:
     date: str | None
     language: str
     source_url: str
+    kind: str = "channel"
 
 
 @dataclass(frozen=True)
@@ -78,8 +88,10 @@ class RAGService:
         reranker_batch_size: int = 8,
         max_context_chars: int = 12_000,
         today: Callable[[], date] = date.today,
+        experience_cards: ExperienceSearch | None = None,
     ) -> None:
         self.index = index
+        self.experience_cards = experience_cards
         self.llm = llm
         self.reranker = reranker
         self.candidate_k = candidate_k
@@ -106,11 +118,12 @@ class RAGService:
         retrieval_mode: Literal["fast", "quality"],
         top_k: int,
         prompt_prefix: str,
+        extra_sources: int = 0,
     ) -> RAGAnswer:
         """Build context and apply the shared provider/citation validation."""
 
         context = build_context(
-            results, max_sources=top_k, max_chars=self.max_context_chars
+            results, max_sources=top_k + extra_sources, max_chars=self.max_context_chars
         )
         if not context.sources:
             return self._fallback(language, retrieval_mode, "empty_retrieval")
@@ -148,6 +161,7 @@ class RAGService:
                 source.date,
                 source.language,
                 source.source_url,
+                source.kind,
             )
             for source in cited
         )
@@ -220,10 +234,19 @@ class RAGService:
             "interpret the current question, but it is not factual source evidence. "
             "Take factual claims only from the Telegram source context below."
         )
+        cards: list[Any] = []
+        if self.experience_cards is not None:
+            # Short cards go first so the context limit never truncates them.
+            try:
+                cards = list(self.experience_cards.search(query.retrieval_query, today=self.today()))
+            except Exception:  # cards are optional evidence; channel retrieval still answers
+                cards = []
+            results = cards + list(results)
         return self._answer_from_results(
             results,
             language=language,
             retrieval_mode="quality",
             top_k=top_k,
             prompt_prefix=prompt_prefix,
+            extra_sources=len(cards),
         )

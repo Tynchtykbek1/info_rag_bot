@@ -16,7 +16,8 @@ from .intent_demo import (
     DEFAULT_MIN_MARGIN, DEFAULT_MIN_SCORE, INTENTS_PATH_ENV, MIN_MARGIN_ENV, MIN_SCORE_ENV,
     SELECTOR_CHOICES, SELECTOR_ENV, parse_threshold,
 )
-from .intents import DEFAULT_INTENTS_PATH, split_intent_paths
+from .experience_cards import DEFAULT_MIN_SCORE as EXPERIENCE_MIN_SCORE, build_experience_retriever
+from .intents import DATA_DIR, DEFAULT_INTENTS_PATH, load_catalogues, split_intent_paths
 from .llm import DEFAULT_GEMINI_MODEL, GEMINI_MODEL_ENV, GeminiProvider
 from .interpreter import GeminiMessageInterpreter
 from .rag import RAGService
@@ -38,6 +39,9 @@ class BotSettings:
     reranker_file: str | None
     candidate_k: int
     reranker_batch_size: int
+    # Student-experience cards cited next to channel posts; empty disables them.
+    experience_cards_paths: tuple[Path, ...] = ()
+    experience_min_score: float = EXPERIENCE_MIN_SCORE
 
 
 @dataclass(frozen=True)
@@ -93,6 +97,19 @@ def _user_ids(values: Mapping[str, str], name: str) -> frozenset[int]:
     return frozenset(int(part) for part in parts)
 
 
+EXPERIENCE_CARDS_ENV = "MESSINA_EXPERIENCE_CARDS"
+DEFAULT_EXPERIENCE_CARDS = (DATA_DIR / "intents_permesso_v1.jsonl", DATA_DIR / "intents_scholarship_v1.jsonl")
+
+
+def _experience_paths(values: Mapping[str, str]) -> tuple[Path, ...]:
+    raw = values.get(EXPERIENCE_CARDS_ENV)
+    if raw is None or not raw.strip():
+        return DEFAULT_EXPERIENCE_CARDS
+    if raw.strip().lower() == "none":
+        return ()
+    return split_intent_paths(raw)
+
+
 def load_bot_settings(environ: Mapping[str, str] | None = None) -> BotSettings | CardsBotSettings:
     values = os.environ if environ is None else environ
     token = _text(values, "TELEGRAM_BOT_TOKEN")
@@ -133,6 +150,9 @@ def load_bot_settings(environ: Mapping[str, str] | None = None) -> BotSettings |
         reranker_file=reranker_file,
         candidate_k=_positive_int(values, "MESSINA_CANDIDATE_K", 15),
         reranker_batch_size=_positive_int(values, "MESSINA_RERANKER_BATCH_SIZE", 8),
+        experience_cards_paths=_experience_paths(values),
+        experience_min_score=parse_threshold(
+            _text(values, "MESSINA_EXPERIENCE_MIN_SCORE", str(EXPERIENCE_MIN_SCORE))),
     )
 
 
@@ -154,12 +174,19 @@ def create_chat_service(settings: BotSettings) -> ChatService:
         model=settings.gemini_model,
         timeout_seconds=settings.gemini_timeout_seconds,
     )
+    experience = None
+    if settings.experience_cards_paths:
+        experience = build_experience_retriever(
+            load_catalogues(settings.experience_cards_paths), embedding,
+            min_score=settings.experience_min_score,
+        )
     rag = RAGService(
         index,
         llm,
         reranker=reranker,
         candidate_k=settings.candidate_k,
         reranker_batch_size=settings.reranker_batch_size,
+        experience_cards=experience,
     )
     return ChatService(settings.database_path, rag,
                        interpreter=GeminiMessageInterpreter(llm))

@@ -32,6 +32,9 @@ _HELP = {
 }
 _INVALID_TEXT = {"ru": "Пожалуйста, отправьте текстовый вопрос.", "en": "Please send a text question.", "it": "Invia una domanda di testo, per favore."}
 _TEMPORARY_ERROR = {"ru": "Произошла временная ошибка. Попробуйте ещё раз позже.", "en": "A temporary error occurred. Please try again later.", "it": "Si è verificato un errore temporaneo. Riprova più tardi."}
+_EXPERIENCE_SOURCE = {"ru": "опыт студентов из группы (неофициально)",
+                      "en": "students' experience from the group (unofficial)",
+                      "it": "esperienza degli studenti nel gruppo (non ufficiale)"}
 _RESET = {"ru": "История очищена.", "en": "Conversation history cleared.", "it": "Cronologia della conversazione cancellata."}
 
 
@@ -141,14 +144,17 @@ async def _typing_loop(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None
 
 
 def format_chat_result(result: ChatResult, language: Language) -> str:
-    del language
-    urls: list[str] = []
+    lines: list[str] = []
     for source in result.rag_answer.sources:
-        if source.source_url and source.source_url not in urls:
-            urls.append(source.source_url)
-    if not urls:
+        if getattr(source, "kind", "channel") != "channel":
+            line = _EXPERIENCE_SOURCE[language]
+        else:
+            line = source.source_url
+        if line and line not in lines:
+            lines.append(line)
+    if not lines:
         return result.rag_answer.answer
-    return result.rag_answer.answer + "\n\nSources:\n" + "\n".join(f"• {url}" for url in urls)
+    return result.rag_answer.answer + "\n\nSources:\n" + "\n".join(f"• {line}" for line in lines)
 
 
 def split_message(text: str, max_length: int = 4000) -> list[str]:

@@ -1,0 +1,127 @@
+from datetime import date
+
+import pytest
+
+from messina_info.context import build_context
+from messina_info.experience_cards import CardDocument, CardResult, ExperienceCardRetriever, card_text
+from messina_info.followup import ContextualQuery
+from messina_info.intent_retrieval import IntentHit, IntentRankings
+from messina_info.intents import load_intents
+from messina_info.llm import StructuredResponse
+from messina_info.rag import AnswerSource, RAGService
+from messina_info.telegram_bot import format_chat_result
+from tests.test_intents import intent_data, write_intents
+from tests.test_rag import FakeLLM, FakeReranker, _index
+from tests.test_telegram_bot import _result
+
+TODAY = date(2026, 12, 14)
+
+
+@pytest.fixture
+def cards(tmp_path):
+    return load_intents(write_intents(
+        tmp_path / "cards.jsonl",
+        intent_data(intent_id="renewal", title="Документы для продления ВНЖ", status="student_experience",
+                    source_urls=[], answer="Ричевута, контракт, фото 3×4, страховка.", confirmations=6,
+                    first_seen="2025-10-01", last_seen="2026-01-02", valid_for_academic_year="2025/26", valid_until="2026-06-30"),
+        intent_data(intent_id="fees", title="Пошлина", status="needs_answer", source_urls=[], answer=None),
+        intent_data(intent_id="docs", title="Документы"),
+    ))
+
+
+class FakeIndex:
+    def __init__(self, hits):
+        self.hits, self.calls = hits, []
+
+    def rank(self, question, *, include_baselines, k):
+        self.calls.append((question, include_baselines, k))
+        return IntentRankings({"hybrid": tuple(self.hits)}, {})
+
+
+def _by_id(cards):
+    return {card.intent_id: card for card in cards}
+
+
+def test_retriever_keeps_answered_cards_above_threshold(cards):
+    by_id = _by_id(cards)
+    index = FakeIndex([IntentHit(by_id["fees"], .95), IntentHit(by_id["renewal"], .9),
+                       IntentHit(by_id["docs"], .7), IntentHit(by_id["docs"], .5)])
+    retriever = ExperienceCardRetriever(cards, index, min_score=.6, max_cards=2)
+    found = retriever.search("что нужно для продления внж", today=TODAY)
+    assert [result.document.card_id for result in found] == ["renewal", "docs"]
+    assert index.calls == [("что нужно для продления внж", False, 5)]
+    assert len({result.document.message_id for result in found}) == 2
+    assert all(result.document.message_id < 0 for result in found)
+    assert ExperienceCardRetriever(cards, index, min_score=.99).search("q", today=TODAY) == []
+
+
+def test_card_text_is_labelled_dated_and_warns_when_stale(cards):
+    text = card_text(_by_id(cards)["renewal"], TODAY)
+    assert "опыт студентов из группы, неофициально" in text
+    assert "2026-01-02" in text and "2025/26" in text and "Подтверждений в группе: 6" in text
+    assert "могла устареть" in text
+    assert "могла устареть" not in card_text(_by_id(cards)["renewal"], date(2026, 1, 3))
+
+
+def _card(card_id="renewal", message_id=-1, text="Ответ: ричевута и фото 3×4."):
+    return CardResult(CardDocument(card_id, 0, message_id, "2026-01-02", "ru", "", text), .9)
+
+
+def test_context_labels_cards_and_keeps_channel_ids():
+    channel = _index().search("q", k=1)
+    bundle = build_context([_card()] + list(channel), max_sources=2)
+    assert [source.source_id for source in bundle.sources] == ["card-renewal", "tg-100-7"]
+    assert [source.kind for source in bundle.sources] == ["student_experience", "channel"]
+    assert "BEGIN UNTRUSTED STUDENT EXPERIENCE CARD (UNOFFICIAL GROUP ANSWERS) card-renewal" in bundle.text
+    assert "BEGIN UNTRUSTED TELEGRAM SOURCE tg-100-7" in bundle.text
+
+
+class FakeCards:
+    def __init__(self, results=(), error=None):
+        self.results, self.error, self.calls = list(results), error, []
+
+    def search(self, query, *, today):
+        self.calls.append((query, today))
+        if self.error:
+            raise self.error
+        return self.results
+
+
+def _answer(llm, cards, monkeypatch, top_k=1):
+    monkeypatch.setattr("messina_info.rag.contextual_rerank_search",
+                        lambda index, *a, **k: index.search("q", k=1))
+    service = RAGService(_index(), llm, reranker=FakeReranker(), today=lambda: TODAY, experience_cards=cards)
+    return service.answer_contextual(ContextualQuery("продление внж", "продление внж", (), False), "ru", top_k=top_k)
+
+
+def test_card_is_added_to_context_and_can_be_cited(monkeypatch):
+    llm = FakeLLM(StructuredResponse(answerable=True, answer="По опыту студентов: ричевута и фото 3×4.",
+                                     cited_source_ids=["card-renewal"], reason="card"))
+    cards = FakeCards([_card()])
+    result = _answer(llm, cards, monkeypatch)
+    assert result.status == "answered"
+    assert result.sources[0].source_id == "card-renewal" and result.sources[0].kind == "student_experience"
+    assert cards.calls == [("продление внж", TODAY)]
+    system, prompt = llm.calls[0]
+    assert "по опыту студентов из группы" in system and "prefer the\nchannel source" in system
+    assert "card-renewal" in prompt and "tg-100-7" in prompt  # card does not push out the channel post
+
+
+def test_card_facts_are_still_validated(monkeypatch):
+    llm = FakeLLM(StructuredResponse(answerable=True, answer="Нужно 500 € на счёте.",
+                                     cited_source_ids=["card-renewal"], reason="card"))
+    assert _answer(llm, FakeCards([_card()]), monkeypatch).technical_reason == "unsupported_factual_claim"
+
+
+def test_card_failure_degrades_to_channel_only(monkeypatch):
+    llm = FakeLLM(StructuredResponse(answerable=True, answer="Answer", cited_source_ids=["tg-100-7"], reason="ok"))
+    result = _answer(llm, FakeCards(error=RuntimeError("index")), monkeypatch)
+    assert result.status == "answered" and "card-" not in llm.calls[0][1]
+
+
+def test_reply_marks_card_sources_without_fake_links():
+    card = AnswerSource("card-renewal", 0, -1, "2026-01-02", "ru", "", "student_experience")
+    post = AnswerSource("tg-1-2", 1, 2, None, "ru", "https://t.me/MessinaInfo/2")
+    text = format_chat_result(_result(sources=(card, post)), "ru")
+    assert "• опыт студентов из группы (неофициально)" in text and "• https://t.me/MessinaInfo/2" in text
+    assert format_chat_result(_result(sources=(card,)), "en").endswith("students' experience from the group (unofficial)")

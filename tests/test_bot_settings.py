@@ -95,7 +95,7 @@ def test_missing_token_is_clear() -> None:
 
 
 def test_service_factory_creates_each_dependency_once(monkeypatch, tmp_path: Path) -> None:
-    calls = {name: [] for name in ("embedding", "index", "reranker", "llm", "rag", "chat")}
+    calls = {name: [] for name in ("embedding", "index", "reranker", "llm", "rag", "chat", "experience")}
 
     def construct(name):
         def factory(*args, **kwargs):
@@ -111,6 +111,8 @@ def test_service_factory_creates_each_dependency_once(monkeypatch, tmp_path: Pat
     monkeypatch.setattr(module, "GeminiProvider", construct("llm"))
     monkeypatch.setattr(module, "RAGService", construct("rag"))
     monkeypatch.setattr(module, "ChatService", construct("chat"))
+    monkeypatch.setattr(module, "build_experience_retriever", construct("experience"))
+    monkeypatch.setattr(module, "load_catalogues", lambda paths: ("cards", paths))
     settings = load_bot_settings({
         "TELEGRAM_BOT_TOKEN": TOKEN,
         "MESSINA_DATABASE_PATH": str(tmp_path / "chat.db"),
@@ -122,6 +124,36 @@ def test_service_factory_creates_each_dependency_once(monkeypatch, tmp_path: Pat
     assert all(len(items) == 1 for items in calls.values())
     assert calls["rag"][0][1]["candidate_k"] == 15
     assert calls["rag"][0][1]["reranker_batch_size"] == 8
+    (cards, paths), embedding = calls["experience"][0][0]
+    assert paths == module.DEFAULT_EXPERIENCE_CARDS and embedding is calls["embedding"][0][2]
+    assert calls["rag"][0][1]["experience_cards"] is calls["experience"][0][2]
+
+
+def test_experience_cards_setting_defaults_disables_and_overrides(tmp_path: Path) -> None:
+    import messina_info.bot_settings as module
+    base = {"TELEGRAM_BOT_TOKEN": TOKEN}
+    assert load_bot_settings(base).experience_cards_paths == module.DEFAULT_EXPERIENCE_CARDS
+    assert load_bot_settings({**base, "MESSINA_EXPERIENCE_CARDS": "none"}).experience_cards_paths == ()
+    custom = load_bot_settings({**base, "MESSINA_EXPERIENCE_CARDS": str(tmp_path / "c.jsonl"),
+                                "MESSINA_EXPERIENCE_MIN_SCORE": "0.7"})
+    assert custom.experience_cards_paths == (tmp_path / "c.jsonl",)
+    assert custom.experience_min_score == 0.7
+    with pytest.raises(ValueError):
+        load_bot_settings({**base, "MESSINA_EXPERIENCE_MIN_SCORE": "high"})
+
+
+def test_disabled_experience_cards_build_no_retriever(monkeypatch) -> None:
+    import messina_info.bot_settings as module
+    built = []
+    monkeypatch.setattr(module, "SentenceTransformerEmbeddingProvider", lambda model: object())
+    monkeypatch.setattr(module, "load_retrieval_index", lambda *a, **k: object())
+    monkeypatch.setattr(module, "ONNXCrossEncoderReranker", lambda *a, **k: object())
+    monkeypatch.setattr(module, "build_experience_retriever", lambda *a, **k: built.append(a))
+    rags = []
+    monkeypatch.setattr(module, "RAGService", lambda *a, **k: rags.append(k) or object())
+    monkeypatch.setattr(module, "ChatService", lambda *a, **k: object())
+    create_chat_service(load_bot_settings({"TELEGRAM_BOT_TOKEN": TOKEN, "MESSINA_EXPERIENCE_CARDS": "none"}))
+    assert built == [] and rags[0]["experience_cards"] is None
 
 
 def test_service_factory_reports_index_failure_without_token(monkeypatch) -> None:
