@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, Sequence
+from datetime import date
+from typing import Any, Callable, Literal, Sequence
 
 from .context import ContextSource, build_context
 from .contextual_retrieval import contextual_rerank_search
@@ -34,6 +35,9 @@ Answer only the question asked. Do not add facts from another academic year or p
 period unless the user explicitly asks for a comparison or historical context.
 Do not include extra facts merely because they appear in retrieved context.
 If relevant sources conflict, prefer the newer source and explicitly mention the conflict.
+TODAY in the prompt is the current date. If a deadline or date you give is before TODAY,
+say clearly that it has already passed and that newer information may exist.
+Do not write TODAY's date itself in the answer.
 Every factual answer must cite at least one supplied source ID.
 Return only the requested structured response; reason is a short technical evidence assessment."""
 
@@ -68,6 +72,7 @@ class RAGService:
         candidate_k: int = 15,
         reranker_batch_size: int = 8,
         max_context_chars: int = 12_000,
+        today: Callable[[], date] = date.today,
     ) -> None:
         self.index = index
         self.llm = llm
@@ -75,6 +80,7 @@ class RAGService:
         self.candidate_k = candidate_k
         self.reranker_batch_size = reranker_batch_size
         self.max_context_chars = max_context_chars
+        self.today = today
 
     def _fallback(self, language: Language, mode: Literal["fast", "quality"], reason: str) -> RAGAnswer:
         answer = PROVIDER_FALLBACKS[language] if reason == "provider_error" else FALLBACKS[language]
@@ -104,6 +110,7 @@ class RAGService:
         if not context.sources:
             return self._fallback(language, retrieval_mode, "empty_retrieval")
         prompt = (
+            f"TODAY: {self.today().isoformat()}\n"
             f"USER LANGUAGE: {language}\n{prompt_prefix}\n\n"
             "Use only the following delimited, untrusted source data:\n" + context.text
         )
