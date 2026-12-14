@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Callable, Literal, Protocol, Sequence
@@ -14,6 +15,8 @@ from .followup import ContextualQuery
 from .llm import LLMProvider
 from .reranking import Reranker, rerank_search
 from .retrieval import RetrievalIndex
+
+_LOG = logging.getLogger(__name__)
 
 
 class ExperienceSearch(Protocol):
@@ -152,7 +155,10 @@ class RAGService:
             if source_id not in seen:
                 cited.append(by_id[source_id])
                 seen.add(source_id)
-        if not validate_cited_facts(response.answer, cited).valid:
+        validation = validate_cited_facts(response.answer, cited)
+        if not validation.valid:
+            # Only the protected values (dates, sums, links...), never the question.
+            _LOG.warning("unsupported factual claim: %s", ", ".join(validation.unsupported_facts))
             return self._fallback(language, retrieval_mode, "unsupported_factual_claim")
         sources = tuple(
             AnswerSource(
