@@ -84,6 +84,16 @@ def test_malformed_provider_output_and_timeout_fall_back(error, language) -> Non
     assert result.answer == PROVIDER_FALLBACKS[language]
 
 
+def test_prompt_tells_the_model_today_so_it_can_flag_passed_deadlines() -> None:
+    from datetime import date
+
+    llm = FakeLLM(_yes())
+    RAGService(_index(), llm, today=lambda: date(2026, 12, 14)).answer("q", "en")
+    system, prompt = llm.calls[0]
+    assert prompt.startswith("TODAY: 2026-12-14\n")
+    assert "already passed" in system
+
+
 def test_empty_retrieval_does_not_call_provider() -> None:
     llm = FakeLLM(_yes())
     result = RAGService(_index(True), llm).answer("q", "en")
