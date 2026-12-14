@@ -169,3 +169,36 @@ def test_intent_index_max_cosine_is_per_intent(cards, tmp_path):
     index = IntentIndex([renewal, usable_cards[1]], _Embedder(), cache_dir=tmp_path)
     best = index.max_cosine("внж")
     assert best["renewal"] == pytest.approx(1.0) and best["docs"] == pytest.approx(0.0)
+
+
+class QueryCards:
+    """Returns a different card per query text, like a real BM25+E5 index."""
+
+    max_cards = 2
+
+    def __init__(self, by_query):
+        self.by_query, self.calls = by_query, []
+
+    def search(self, query, *, today):
+        self.calls.append(query)
+        return self.by_query.get(query, [])
+
+
+def test_cards_are_searched_with_original_and_rewritten_query(monkeypatch):
+    # Group eval run5: the interpreter rewrote "Где сделать фото 3х4" in English,
+    # so a Russian card was only found by the user's own words.
+    photo, other, weak = _card_result("photo", 0.99), _card_result("other", 0.95), _card_result("weak", 0.5)
+    cards = QueryCards({"где сделать фото 3х4": [photo, weak], "Where can I take 3x4 photos?": [other, weak]})
+    monkeypatch.setattr("messina_info.rag.contextual_rerank_search", lambda index, *a, **k: index.search("q", k=1))
+    llm = FakeLLM(StructuredResponse(answerable=False, answer=None, cited_source_ids=[], reason="none"))
+    service = RAGService(_index(), llm, reranker=FakeReranker(), today=lambda: TODAY, experience_cards=cards)
+    service.answer_contextual(
+        ContextualQuery("где сделать фото 3х4", "Where can I take 3x4 photos?", (), False), "ru", top_k=1)
+    assert cards.calls == ["где сделать фото 3х4", "Where can I take 3x4 photos?"]
+    prompt = llm.calls[0][1]
+    assert "card-photo" in prompt and "card-other" in prompt and "card-weak" not in prompt
+
+
+def _card_result(card_id, score):
+    message_id = {"photo": -11, "other": -12, "weak": -13}[card_id]
+    return CardResult(CardDocument(card_id, 0, message_id, "2026-01-02", "ru", "", f"Ответ {card_id}."), score)

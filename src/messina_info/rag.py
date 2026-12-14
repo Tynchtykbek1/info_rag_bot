@@ -206,6 +206,25 @@ class RAGService:
             prompt_prefix=f"USER QUESTION: {query}",
         )
 
+    def _search_cards(self, query: ContextualQuery) -> list[Any]:
+        """Search cards with the user's own words and the rewritten query.
+
+        Cards hold Russian student phrasing, while the interpreter often
+        rewrites the retrieval query in English or Italian; BM25 then misses
+        the card (group eval run5: "Где сделать фото 3х4" became "Where can I
+        take 3x4 photos"). Each card keeps its best score from either query.
+        """
+
+        today = self.today()
+        best: dict[str, Any] = {}
+        for text in dict.fromkeys((query.original_query, query.retrieval_query)):
+            for card in self.experience_cards.search(text, today=today):
+                key = card.document.card_id
+                if key not in best or card.score > best[key].score:
+                    best[key] = card
+        limit = getattr(self.experience_cards, "max_cards", len(best))
+        return sorted(best.values(), key=lambda card: -card.score)[:limit]
+
     def answer_contextual(
         self,
         query: ContextualQuery,
@@ -241,7 +260,7 @@ class RAGService:
         if self.experience_cards is not None:
             # Short cards go first so the context limit never truncates them.
             try:
-                cards = list(self.experience_cards.search(query.retrieval_query, today=self.today()))
+                cards = self._search_cards(query)
             except Exception:  # cards are optional evidence; channel retrieval still answers
                 cards = []
             results = cards + list(results)
