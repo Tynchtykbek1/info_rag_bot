@@ -13,8 +13,8 @@ This makes billed Gemini calls. Run it only by explicit command:
 A case usually costs one answer call, plus one interpretation call when the local
 router is unsure, plus one call per history turn. Every Gemini request (including
 retries) is counted, timed and its token usage recorded. Records are appended to
---records, and cases already present there are skipped, so an interrupted run can
-be resumed with the same command. --report-only rebuilds the report from records
+--records, and cases already present there are skipped unless a provider request
+failed, so an interrupted or quota-limited run can be resumed with the same command. --report-only rebuilds the report from records
 without any network access.
 
 Scoring (no LLM judge):
@@ -246,6 +246,12 @@ def _load_records(path: Path) -> dict[str, dict[str, Any]]:
     return records
 
 
+def _finished(record: dict[str, Any] | None) -> bool:
+    """Provider failures (quota, 429, timeouts) are retried on the next run."""
+    return record is not None and not record.get("llm_errors") and not record.get("error") \
+        and record.get("technical_reason") != "provider_error"
+
+
 def run_live(args: argparse.Namespace, cases: list[dict[str, Any]], records_path: Path) -> None:
     sys.path.insert(0, str(ROOT / "src"))
     from messina_info.bot_settings import BotSettings, create_chat_service, load_bot_settings
@@ -266,7 +272,7 @@ def run_live(args: argparse.Namespace, cases: list[dict[str, Any]], records_path
         instrument(llm._load_client(), meter)
         done = _load_records(records_path)
         records_path.parent.mkdir(parents=True, exist_ok=True)
-        todo = [case for case in cases if case["id"] not in done]
+        todo = [case for case in cases if not _finished(done.get(case["id"]))]
         print(f"model={llm.model} cases={len(todo)} skipped={len(cases) - len(todo)}", file=sys.stderr)
         for number, case in enumerate(todo, 1):
             chat_id = f"{args.run_id}:{case['id']}"

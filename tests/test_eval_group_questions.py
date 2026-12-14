@@ -116,3 +116,12 @@ def test_instrument_counts_requests_tokens_and_errors():
     with pytest.raises(RuntimeError):
         client.models.generate_content(model="m")
     assert (meter.calls, meter.errors, meter.tokens_in, meter.tokens_out) == (2, 1, 10, 3)
+
+
+def test_provider_failures_are_not_treated_as_finished():
+    assert evalq._finished(_record())
+    assert evalq._finished(_record(llm_errors=0))
+    assert not evalq._finished(None)
+    assert not evalq._finished(_record(llm_errors=2))  # e.g. interpreter quota error degraded to UNCLEAR
+    assert not evalq._finished(_record(technical_reason="provider_error"))
+    assert not evalq._finished(_record(error="RuntimeError"))
