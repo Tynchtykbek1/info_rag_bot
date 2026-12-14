@@ -8,6 +8,7 @@ from typing import Any, Callable, Literal, Protocol, Sequence
 
 from .context import ContextSource, build_context
 from .contextual_retrieval import contextual_rerank_search
+from .date_status import correct_date_status
 from .factual_validation import validate_cited_facts
 from .followup import ContextualQuery
 from .llm import LLMProvider
@@ -165,9 +166,11 @@ class RAGService:
             )
             for source in cited
         )
+        # Deterministic: the model is unreliable at "already passed" for dates.
+        answer_text = correct_date_status(response.answer.strip(), self.today(), language).text
         return RAGAnswer(
             "answered",
-            response.answer.strip(),
+            answer_text,
             sources,
             retrieval_mode,
             tuple(source.message_id for source in sources),
