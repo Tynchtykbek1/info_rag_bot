@@ -334,3 +334,10 @@ def test_legacy_database_migrates_without_data_loss(tmp_path):
     with connect_database(database) as connection:
         messages = get_recent_messages(connection, conversation_id="c", limit=5)
     assert messages[0].content == "legacy" and messages[0].intent is None
+
+
+def test_interpreter_prompt_keeps_group_peer_requests_out_of_small_talk():
+    # Group eval run1: "кто делает хоспиталити?" was classified as SMALL_TALK.
+    from messina_info.interpreter import SYSTEM_INSTRUCTION
+    assert "SMALL_TALK is only a greeting, thanks or farewell" in SYSTEM_INSTRUCTION
+    assert "are OUT_OF_DOMAIN, not SMALL_TALK" in SYSTEM_INSTRUCTION

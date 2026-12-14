@@ -35,8 +35,13 @@ Answer only the question asked. Do not add facts from another academic year or p
 period unless the user explicitly asks for a comparison or historical context.
 Do not include extra facts merely because they appear in retrieved context.
 If relevant sources conflict, prefer the newer source and explicitly mention the conflict.
-TODAY in the prompt is the current date. If a deadline or date you give is before TODAY,
-say clearly that it has already passed and that newer information may exist.
+TODAY in the prompt is the current date. A date has passed only if it is strictly
+before TODAY; a later day of TODAY's month, or a whole month equal to TODAY's month,
+has not passed. If a deadline or date you give is before TODAY, say clearly that it
+has already passed and that newer information may exist.
+Words like "today", "tomorrow" or "now" inside a source refer to that source's own
+date, not to TODAY. If a source names an earlier academic year (for example 2024/25),
+say which year the information is for instead of presenting it as current.
 Do not write TODAY's date itself in the answer.
 Every factual answer must cite at least one supplied source ID.
 Return only the requested structured response; reason is a short technical evidence assessment."""

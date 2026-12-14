@@ -92,6 +92,8 @@ def test_prompt_tells_the_model_today_so_it_can_flag_passed_deadlines() -> None:
     system, prompt = llm.calls[0]
     assert prompt.startswith("TODAY: 2026-12-14\n")
     assert "already passed" in system
+    # Group eval run1: "expected in December" was called passed on 14 December.
+    assert "strictly\nbefore TODAY" in system and "own\ndate" in system
 
 
 def test_empty_retrieval_does_not_call_provider() -> None:

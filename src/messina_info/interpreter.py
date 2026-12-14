@@ -31,7 +31,9 @@ class MessageInterpreter(Protocol):
 SYSTEM_INSTRUCTION = """Classify the current user message as SMALL_TALK, DOMAIN_QUERY,
 OUT_OF_DOMAIN, or UNCLEAR. Domain: University of Messina, ERSU, and student life
 in Messina. OUT_OF_DOMAIN means a clear unrelated request; UNCLEAR means its
-meaning cannot be resolved. Correct obvious typos and slang. For DOMAIN_QUERY,
+meaning cannot be resolved. SMALL_TALK is only a greeting, thanks or farewell.
+Requests to other members of a group chat (who is flying somewhere, who sells,
+rents or does something, who needs cash) are OUT_OF_DOMAIN, not SMALL_TALK. Correct obvious typos and slang. For DOMAIN_QUERY,
 rewrite ambiguous follow-ups as a standalone question using the bounded history.
 Use assistant history only to resolve references, never as factual evidence.
 Do not answer, invent facts, or create citations. Return only the JSON schema."""
