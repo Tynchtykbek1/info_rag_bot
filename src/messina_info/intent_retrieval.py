@@ -39,6 +39,15 @@ CHAT_NORMALIZATION = {
     "отпечатки": "отпечатк", "фингерпринт": "отпечатк", "impronte": "отпечатк",
     "оспиталита": "hospitality", "оспиталиту": "hospitality", "госпиталити": "hospitality",
     "хоспиталити": "hospitality", "ospitalita": "hospitality", "ospitalità": "hospitality",
+    # Added 2026-12-16 from counts over 28k group questions (scripts/retrieval_lab.py notes):
+    # frequent chat forms that stemming alone does not join with the card wording.
+    **dict.fromkeys(("стипа", "стипу", "стипы", "стипуха", "стипуху", "стипухи", "степа", "степу", "степы",
+                     "степуха", "степуху", "степухи", "степендия", "степендию", "степендии"), "стипендия"),
+    **dict.fromkeys(("доки", "доков", "доку", "докам", "доками"), "документы"),
+    **dict.fromkeys(("изе", "иззе", "исе", "iseeu", "iseeup"), "isee"),
+    **dict.fromkeys(("фингер", "фингерпринта", "пальцев"), "отпечатк"),
+    **dict.fromkeys(("хоспитали", "оспиталити", "хоспиталита", "оспиталиты"), "hospitality"),
+    "эссе3": "esse3", "кафа": "caf", "пост": "posta", "kit": "кит",
 }
 TOP_EXAMPLE_BONUS = 0.1
 TITLE_WEIGHT = 0.1

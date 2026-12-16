@@ -434,6 +434,8 @@ def test_sum_retrieval_scores_are_bounded_and_match_stemmed_words(tmp_path, inte
     # "подаваться" and "подавать" share a stem; chat spellings map to one form.
     assert stemmed_tokens("подаваться")[0] == stemmed_tokens("подавать")[0]
     assert stemmed_tokens("внж ричевуту") == stemmed_tokens("permesso ricevuta")
+    # Frequent group spellings (counted over the group export, not single messages).
+    assert stemmed_tokens("степу доки иззе фингер") == stemmed_tokens("стипендию документы isee отпечатки")
 
 
 def test_query_prefix_follows_the_model_family(tmp_path, intents):
