@@ -71,17 +71,29 @@ def read_gold(path: Path) -> dict[int, tuple[str, ...]]:
     return gold
 
 
+# Cards merged into another card (2026-12-16 duplicate clean-up): gold labels follow the merge.
+ALIASES = {
+    "contacts_questura": "questura_open_contact", "gap_questura_address": "questura_open_contact",
+    "contacts_ersu": "sch_ersu_office_contact", "gap_ersu_office": "sch_ersu_office_contact",
+    "gap_photo_3x4": "photo_copies",
+}
+
+
+def _resolve(labels: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(ALIASES.get(label, label) for label in labels))
+
+
 def load_cases(datasets: Iterable[tuple[str, str, Path, Path | None]] = DATASETS) -> list[Case]:
     cases: list[Case] = []
     for split, source, questions_path, gold_path in datasets:
         rows = [json.loads(line) for line in questions_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         if gold_path is None:
-            cases += [Case(split, source, row["question"], (row["intent_id"],)) for row in rows]
+            cases += [Case(split, source, row["question"], _resolve((row["intent_id"],))) for row in rows]
             continue
         gold = read_gold(gold_path)
         if sorted(gold) != list(range(len(rows))):
             raise ValueError(f"{gold_path.name}: labels do not match {len(rows)} questions")
-        cases += [Case(split, source, row["question"], gold[i]) for i, row in enumerate(rows)]
+        cases += [Case(split, source, row["question"], _resolve(gold[i])) for i, row in enumerate(rows)]
     return cases
 
 
