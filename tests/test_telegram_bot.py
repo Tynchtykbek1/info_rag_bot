@@ -14,6 +14,8 @@ from messina_info.rag import AnswerSource, RAGAnswer
 from messina_info.telegram_bot import (
     build_application,
     format_chat_result,
+    choice_keyboard,
+    handle_choice,
     handle_question,
     help_command,
     language_command,
@@ -253,3 +255,57 @@ def test_closed_test_allowlist(allowed, user_id, passes) -> None:
     context = SimpleNamespace(application=SimpleNamespace(bot_data={"allowed_users": allowed} if allowed else {}))
     assert asyncio.run(_allowed(update, context)) is passes
     assert bool(sent) is not passes and (passes or str(user_id) in sent[0])
+
+
+def test_cards_reply_with_choices_gets_a_keyboard_on_the_last_part() -> None:
+    sent = []
+
+    class KeyboardMessage(FakeMessage):
+        async def reply_text(self, text, reply_markup=None):
+            sent.append((text, reply_markup))
+
+    update, context, _ = _objects(FakeService(), text="Отпечатки?")
+    update.effective_message = KeyboardMessage("Отпечатки?")
+    choices = (SimpleNamespace(intent_id="a", title="Тема А"), SimpleNamespace(intent_id="b", title="Т" * 80))
+    context.application.bot_data["cards_demo"] = SimpleNamespace(
+        reply=lambda query: SimpleNamespace(text=f"{DEMO_NOTICE}\n\nВыберите", choices=choices))
+    asyncio.run(handle_question(update, context))
+    (text, keyboard), = sent
+    rows = keyboard.inline_keyboard
+    assert [row[0].callback_data for row in rows] == ["card:a", "card:b", "card:"]
+    assert len(rows[1][0].text) == 60 and rows[2][0].text == "Ничего из этого"
+    assert choice_keyboard(()) is None
+
+
+def _callback(data, demo):
+    replies, edits, answered = [], [], []
+
+    class Message:
+        async def reply_text(self, text):
+            replies.append(text)
+
+    async def answer():
+        answered.append(True)
+
+    async def edit_message_reply_markup(reply_markup=None):
+        edits.append(reply_markup)
+
+    query = SimpleNamespace(data=data, message=Message(), answer=answer,
+                            edit_message_reply_markup=edit_message_reply_markup)
+    update = SimpleNamespace(callback_query=query, effective_message=query.message,
+                             effective_chat=SimpleNamespace(id=1, type=ChatType.PRIVATE),
+                             effective_user=SimpleNamespace(id=456))
+    context = SimpleNamespace(application=SimpleNamespace(bot_data={"cards_demo": demo}))
+    asyncio.run(handle_choice(update, context))
+    return replies, edits, answered
+
+
+def test_choice_button_sends_the_picked_card_and_removes_the_keyboard() -> None:
+    picked = []
+    demo = SimpleNamespace(card_reply=lambda intent_id: picked.append(intent_id) or f"Карточка {intent_id}")
+    replies, edits, answered = _callback("card:docs", demo)
+    assert picked == ["docs"] and replies == ["Карточка docs"] and edits == [None] and answered == [True]
+    replies, _, _ = _callback("card:", demo)
+    assert picked == ["docs"] and replies == ["Понял. Попробуйте переформулировать вопрос или спросите в группе."]
+    replies, _, _ = _callback("card:missing", SimpleNamespace(card_reply=lambda intent_id: None))
+    assert replies == []

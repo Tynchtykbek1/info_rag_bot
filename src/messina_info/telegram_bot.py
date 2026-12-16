@@ -9,9 +9,11 @@ import logging
 from collections.abc import Sequence
 from typing import cast
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction, ChatType
-from telegram.ext import Application, ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import (
+    Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters,
+)
 
 from .bot_settings import CardsBotSettings, create_chat_service, load_bot_settings
 from .cards_demo import DEMO_NOTICE, CardsDemo
@@ -35,6 +37,10 @@ _TEMPORARY_ERROR = {"ru": "Произошла временная ошибка. �
 _EXPERIENCE_SOURCE = {"ru": "опыт студентов из группы (неофициально)",
                       "en": "students' experience from the group (unofficial)",
                       "it": "esperienza degli studenti nel gruppo (non ufficiale)"}
+_CHOICE_PREFIX = "card:"
+_NONE_OF_THESE = "Ничего из этого"
+_NONE_REPLY = "Понял. Попробуйте переформулировать вопрос или спросите в группе."
+_BUTTON_TEXT_LIMIT = 60
 _RESET = {"ru": "История очищена.", "en": "Conversation history cleared.", "it": "Cronologia della conversazione cancellata."}
 
 
@@ -157,6 +163,43 @@ def format_chat_result(result: ChatResult, language: Language) -> str:
     return result.rag_answer.answer + "\n\nSources:\n" + "\n".join(f"• {line}" for line in lines)
 
 
+def choice_keyboard(choices: Sequence[object]) -> InlineKeyboardMarkup | None:
+    """One button per offered card plus "none of these"; callback data stays under Telegram's 64 bytes."""
+    if not choices:
+        return None
+    rows = [[InlineKeyboardButton(_shorten(intent.title), callback_data=_CHOICE_PREFIX + intent.intent_id)]
+            for intent in choices]
+    rows.append([InlineKeyboardButton(_NONE_OF_THESE, callback_data=_CHOICE_PREFIX)])
+    return InlineKeyboardMarkup(rows)
+
+
+def _shorten(title: str) -> str:
+    return title if len(title) <= _BUTTON_TEXT_LIMIT else title[:_BUTTON_TEXT_LIMIT - 1].rstrip() + "…"
+
+
+async def handle_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    cards = _cards_service(context)
+    if query is None:
+        return
+    await query.answer()
+    if cards is None or not hasattr(cards, "card_reply") or not await _private(update, context) \
+            or not await _allowed(update, context):
+        return
+    intent_id = (query.data or "").removeprefix(_CHOICE_PREFIX)
+    text = cards.card_reply(intent_id) if intent_id else _NONE_REPLY
+    with contextlib.suppress(Exception):
+        await query.edit_message_reply_markup(reply_markup=None)
+    if text is None:
+        return
+    for part in split_message(text):
+        try:
+            await query.message.reply_text(part)
+        except Exception as exc:
+            logger.error("Telegram send failed: %s", type(exc).__name__)
+            break
+
+
 def split_message(text: str, max_length: int = 4000) -> list[str]:
     if not isinstance(max_length, int) or isinstance(max_length, bool) or max_length <= 0:
         raise ValueError("max_length must be a positive integer")
@@ -200,9 +243,13 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         parts = [prefix + part for part in split_message(reply.text.removeprefix(prefix), 4000 - len(prefix))]
     else:
         parts = split_message(format_chat_result(result, language))
-    for part in parts:
+    keyboard = choice_keyboard(getattr(reply, "choices", ())) if cards is not None else None
+    for number, part in enumerate(parts, 1):
         try:
-            await message.reply_text(part)
+            if keyboard is not None and number == len(parts):
+                await message.reply_text(part, reply_markup=keyboard)
+            else:
+                await message.reply_text(part)
         except Exception as exc:
             logger.error("Telegram send failed: %s", type(exc).__name__)
             break
@@ -219,6 +266,7 @@ def build_application(token: str, chat_service: ChatService | IntentDemo | Cards
     app.add_handler(CommandHandler("language", language_command))
     app.add_handler(CommandHandler("reset", reset_command))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_question))
+    app.add_handler(CallbackQueryHandler(handle_choice, pattern=f"^{_CHOICE_PREFIX}"))
     return app
 
 

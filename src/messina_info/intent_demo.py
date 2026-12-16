@@ -38,6 +38,10 @@ INTENT_EMBEDDING_MODEL_ENV = "MESSINA_INTENT_EMBEDDING_MODEL"
 # split of scripts/eval_card_retrieval.py with BAAI/bge-m3 for at most 5% wrong answers.
 SUM_DEFAULT_MIN_SCORE = .80
 SUM_DEFAULT_MIN_MARGIN = .08
+# When no card is chosen, offer the top cards as buttons instead of a bare refusal (sum retrieval only).
+# The person picks the card, so a wrong guess costs one tap instead of a wrong answer.
+CHOICE_COUNT = 3
+SUM_CHOICE_MIN_SCORE = .60
 
 
 def default_thresholds(method: str) -> tuple[float, float]:
@@ -49,6 +53,8 @@ NO_INFORMATION = "По этой теме пока нет информации."
 STALE_WARNING = "⚠️ Информация могла устареть: она действовала до {:%d.%m.%Y}. Проверьте на официальном сайте."
 UNAVAILABLE = "Сервис временно недоступен, поэтому я не смог подобрать ответ. Попробуйте позже."
 GENERIC_CLARIFICATION = "Уточните, пожалуйста, что именно вы хотите узнать?"
+CHOICE_PROMPT = "Я не уверен, какая тема вам нужна. Выберите подходящую или переформулируйте вопрос."
+CHOICE_UNAVAILABLE = "Сервис подбора ответа временно недоступен. Возможно, подойдёт одна из этих тем."
 _SEPARATOR = "\n\n────────\n\n"
 
 DecisionKind = Literal["answer", "none", "clarify", "multi"]
@@ -316,14 +322,17 @@ class IntentReply:
     text: str
     decision: Decision
     hits: tuple[IntentHit, ...]
+    choices: tuple[Intent, ...] = ()
 
 
 class IntentDemo:
     def __init__(
         self, index: IntentIndex, selector: IntentSelector, *, unanswered_path: Path = DATA_DIR / "unanswered.jsonl",
-        answers_path: Path | None = None,
+        answers_path: Path | None = None, choice_min_score: float | None = None,
     ) -> None:
         self.index = index
+        self.choice_min_score = choice_min_score
+        self._by_id = {intent.intent_id: intent for intent in index.intents}
         self.selector = selector
         self.unanswered_path = unanswered_path
         self.answers_path = answers_path
@@ -341,19 +350,34 @@ class IntentDemo:
             decision = self.selector.select(question, hits)
         candidates = {hit.intent.intent_id: hit.intent for hit in hits}
         selected = [candidates[intent_id] for intent_id in decision.intent_ids]
+        choices = self._choices(hits) if unavailable or decision.kind == "none" else ()
         if unavailable:
-            text = UNAVAILABLE
+            text = CHOICE_UNAVAILABLE if choices else UNAVAILABLE
         elif decision.kind == "none":
             self.unanswered_path.parent.mkdir(parents=True, exist_ok=True)
             with self.unanswered_path.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps({"question": question}, ensure_ascii=False) + "\n")
-            text = REFUSAL
+            text = CHOICE_PROMPT if choices else REFUSAL
         elif decision.kind == "clarify":
             text = selected[0].clarifying_question or GENERIC_CLARIFICATION
         else:
             text = _SEPARATOR.join(_format_intent(intent) for intent in selected[:2])
         self._log_answer(question, "unavailable" if unavailable else decision.kind, decision.intent_ids)
-        return IntentReply(f"{DEMO_NOTICE}\n\n{text}", decision, hits)
+        return IntentReply(f"{DEMO_NOTICE}\n\n{text}", decision, hits, choices)
+
+    def _choices(self, hits: Sequence[IntentHit]) -> tuple[Intent, ...]:
+        if self.choice_min_score is None or not hits or hits[0].score < self.choice_min_score:
+            return ()
+        answered = [hit.intent for hit in hits if hit.intent.answer is not None and hit.intent.status != "needs_answer"]
+        return tuple(answered[:CHOICE_COUNT])
+
+    def card_reply(self, intent_id: str) -> str | None:
+        """Text of a card the person picked from the offered choices; None for an unknown id."""
+        intent = self._by_id.get(intent_id)
+        if intent is None:
+            return None
+        self._log_answer("", "choice", (intent_id,))
+        return f"{DEMO_NOTICE}\n\n{_format_intent(intent)}"
 
     def _log_answer(self, question: str, kind: str, intent_ids: tuple[str, ...]) -> None:
         """Keep question and chosen cards, without any user identifier, to judge answers later."""
@@ -383,4 +407,7 @@ def build_intent_demo(
         selector = TopOneSelector(min_score, min_margin)
     else:
         raise ValueError("Выберите селектор top1 или llm")
-    return IntentDemo(IntentIndex(intents, embedder, method=method), selector, answers_path=DATA_DIR / "answers.jsonl")
+    return IntentDemo(
+        IntentIndex(intents, embedder, method=method), selector, answers_path=DATA_DIR / "answers.jsonl",
+        choice_min_score=SUM_CHOICE_MIN_SCORE if method == "sum" else None,
+    )

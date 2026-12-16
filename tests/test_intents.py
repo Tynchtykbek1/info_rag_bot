@@ -452,3 +452,51 @@ def test_query_prefix_follows_the_model_family(tmp_path, intents):
 def test_unknown_retrieval_method_is_rejected(tmp_path, intents):
     with pytest.raises(ValueError, match="retrieval method"):
         IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path, method="magic")
+
+
+class _FixedSelector:
+    def __init__(self, decision):
+        self.decision = decision
+
+    def select(self, question, candidates):
+        return self.decision
+
+
+def test_refusal_offers_answered_cards_as_choices_above_the_floor(tmp_path, intents):
+    from messina_info.intent_demo import CHOICE_PROMPT, REFUSAL
+
+    index = IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path / "vectors")
+    demo = IntentDemo(index, _FixedSelector(Decision("none")), unanswered_path=tmp_path / "u.jsonl",
+                      choice_min_score=0.0)
+    reply = demo.reply("Документы?")
+    assert CHOICE_PROMPT in reply.text and REFUSAL not in reply.text
+    assert [intent.intent_id for intent in reply.choices] == ["docs", "timing"]  # needs_answer card is not offered
+    assert (tmp_path / "u.jsonl").exists()  # still logged for the catalogue backlog
+
+    no_floor = IntentDemo(index, _FixedSelector(Decision("none")), unanswered_path=tmp_path / "u2.jsonl")
+    assert no_floor.reply("Документы?").choices == ()
+    high = IntentDemo(index, _FixedSelector(Decision("none")), unanswered_path=tmp_path / "u3.jsonl",
+                      choice_min_score=1.01)
+    assert REFUSAL in high.reply("Документы?").text
+
+
+def test_answer_has_no_choices_and_card_reply_renders_the_picked_card(tmp_path, intents):
+    index = IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path / "vectors")
+    answers = tmp_path / "answers.jsonl"
+    demo = IntentDemo(index, _FixedSelector(Decision("answer", ("docs",))), unanswered_path=tmp_path / "u.jsonl",
+                      answers_path=answers, choice_min_score=0.0)
+    assert demo.reply("Документы?").choices == ()
+    text = demo.card_reply("timing")
+    assert text.startswith("ДЕМО") and "Проверьте дату подачи." in text
+    assert demo.card_reply("missing") is None
+    rows = [json.loads(line) for line in answers.read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["decision"] == "choice" and rows[-1]["intent_ids"] == ["timing"] and rows[-1]["question"] == ""
+
+
+def test_provider_failure_offers_choices_when_available(tmp_path, intents):
+    from messina_info.intent_demo import CHOICE_UNAVAILABLE
+
+    index = IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path / "vectors")
+    selector = LLMSelector(FakeLLM(TimeoutError("synthetic")), cache_dir=tmp_path / "selections", max_retries=0)
+    reply = IntentDemo(index, selector, unanswered_path=tmp_path / "u.jsonl", choice_min_score=0.0).reply("Документы?")
+    assert CHOICE_UNAVAILABLE in reply.text and reply.choices
