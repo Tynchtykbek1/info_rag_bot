@@ -76,6 +76,12 @@ ALIASES = {
     "contacts_questura": "questura_open_contact", "gap_questura_address": "questura_open_contact",
     "contacts_ersu": "sch_ersu_office_contact", "gap_ersu_office": "sch_ersu_office_contact",
     "gap_photo_3x4": "photo_copies",
+    # 2026-12-16 neighbour merge: cards the search confused became one broader card.
+    **dict.fromkeys(("fingerprints_late_few_days", "fingerprints_missed", "fingerprints_earlier",
+                     "fingerprints_reschedule"), "fingerprints_date_change"),
+    **dict.fromkeys(("docs_first_time", "docs_renewal"), "docs_permit"),
+    "pickup_before_date": "pickup_days_time",
+    **dict.fromkeys(("sch_how_to_apply", "sch_deadlines", "sch_missed_deadline"), "sch_apply_deadlines"),
 }
 
 
