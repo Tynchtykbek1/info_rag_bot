@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import random
+import re
 import time
 import unicodedata
 from collections import Counter
@@ -59,6 +60,17 @@ UNAVAILABLE = "Сервис временно недоступен, поэтом�
 GENERIC_CLARIFICATION = "Уточните, пожалуйста, что именно вы хотите узнать?"
 CHOICE_PROMPT = "Я не уверен, какая тема вам нужна. Выберите подходящую или переформулируйте вопрос."
 CHOICE_UNAVAILABLE = "Сервис подбора ответа временно недоступен. Возможно, подойдёт одна из этих тем."
+CAPABILITIES = (
+    "Привет! Я отвечаю на вопросы студентов UniMe: ВНЖ (документы, отпечатки, квестура), стипендия ERSU "
+    "и ISEE, жильё, менза, полезные контакты. Напишите вопрос одним сообщением, например: "
+    "«Какие документы нужны для ВНЖ?». Я пока не помню предыдущие сообщения и не читаю фото."
+)
+# Whole-message questions about the bot itself, with or without a greeting.
+_ABOUT_BOT = re.compile(
+    r"(?:(?:привет|приветик|здравствуйте|добрый (?:день|вечер)|hello|hi|ciao) )?"
+    r"(?:чем (?:ты )?(?:можешь|можете|сможешь) (?:мне )?помочь|что (?:ты )?(?:умеешь|умеете|можешь|можете)(?: делать)?"
+    r"|what can you do|how can you help(?: me)?|cosa (?:puoi|sai) fare)"
+)
 _SEPARATOR = "\n\n────────\n\n"
 
 DecisionKind = Literal["answer", "none", "clarify", "multi"]
@@ -350,6 +362,8 @@ class IntentDemo:
         if routed.route == MessageRoute.SMALL_TALK:  # "привет", "спасибо": no search, no provider call
             text = direct_reply(routed.small_talk_kind, "ru")
             return IntentReply(f"{DEMO_NOTICE}\n\n{text}", NONE, ())
+        if _ABOUT_BOT.fullmatch(" ".join(re.findall(r"\w+", question.casefold()))):
+            return IntentReply(f"{DEMO_NOTICE}\n\n{CAPABILITIES}", NONE, ())
         k = self.selector.candidate_limit if isinstance(self.selector, LLMSelector) else DEFAULT_INTENT_LIMIT
         hits = self.index.rank(question, include_baselines=False, k=k).rankings["hybrid"]
         unavailable = False

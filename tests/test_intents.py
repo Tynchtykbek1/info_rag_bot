@@ -521,3 +521,14 @@ def test_greeting_followed_by_a_question_still_searches(tmp_path, intents):
     index = IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path / "vectors")
     demo = IntentDemo(index, _FixedSelector(Decision("answer", ("docs",))), unanswered_path=tmp_path / "u.jsonl")
     assert demo.reply("Привет, какие документы нужны?").decision.kind == "answer"
+
+
+@pytest.mark.parametrize("text", ["Привет чем можешь помочь?", "Что ты умеешь?", "What can you do?"])
+def test_questions_about_the_bot_get_a_capability_reply(tmp_path, intents, text):
+    from messina_info.intent_demo import CAPABILITIES
+
+    index = IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path / "vectors")
+    demo = IntentDemo(index, _FixedSelector(Decision("answer", ("docs",))), unanswered_path=tmp_path / "u.jsonl")
+    reply = demo.reply(text)
+    assert CAPABILITIES in reply.text and reply.hits == ()
+    assert demo.reply("Чем можешь помочь с документами?").hits
