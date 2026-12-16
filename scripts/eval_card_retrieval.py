@@ -163,6 +163,37 @@ def report(name: str, by_split: dict[str, list[Row]], max_wrong_share: float) ->
 
 # ----------------------------------------------------------------- methods ---
 
+def production_method(intents, embedder, method: str) -> Method:
+    """The bot's own IntentIndex with the given fusion method; confidence = top score."""
+    from messina_info.intent_retrieval import IntentIndex
+
+    index = IntentIndex(intents, embedder, method=method)
+
+    def run(question: str) -> Ranked:
+        hits = index.rank(question, include_baselines=False, k=8).rankings["hybrid"]
+        ranked = [(hit.intent.intent_id, hit.score) for hit in hits]
+        return ranked, ranked[0][1] if ranked else 0.0
+    return run
+
+
+def margin_gate(rows: Sequence[Row], ranked_scores: Sequence[list[float]], max_wrong_share: float):
+    """Best (min_score, min_margin) on these rows, as TopOneSelector applies them."""
+    best = None
+    tops = sorted({round(s[0], 3) for s in ranked_scores})
+    for min_score in tops:
+        for min_margin in (0, .01, .02, .03, .04, .06, .08, .1):
+            answered = correct = 0
+            for row, scores in zip(rows, ranked_scores):
+                second = scores[1] if len(scores) > 1 else 0.0
+                if scores[0] >= min_score and scores[0] - second >= min_margin:
+                    answered += 1
+                    correct += row.ranked[0] in row.gold
+            if answered and (answered - correct) / answered <= max_wrong_share:
+                if best is None or correct > best[2]:
+                    best = (min_score, min_margin, correct, answered)
+    return best
+
+
 def baseline_methods(intents, embedder) -> dict[str, Method]:
     from messina_info.intent_retrieval import IntentIndex
 
@@ -199,6 +230,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--catalogues", type=Path, nargs="+", default=list(DEFAULT_CATALOGUES))
     parser.add_argument("--methods", nargs="+", default=None)
     parser.add_argument("--max-wrong-share", type=float, default=0.05)
+    parser.add_argument("--embedding-model", default=None, help="default: MESSINA_EMBEDDING_MODEL or e5-small")
+    parser.add_argument("--production", choices=("rrf", "sum"), default=None,
+                        help="evaluate only the bot's IntentIndex with this method")
     parser.add_argument("--out", type=Path, default=ROOT / ".eval-results" / "card-retrieval.json")
     args = parser.parse_args(argv)
 
@@ -211,7 +245,11 @@ def main(argv: list[str] | None = None) -> None:
     unknown = {g for case in cases for g in case.gold if g != NONE and g not in known}
     if unknown:
         raise SystemExit(f"gold labels not in the catalogue: {sorted(unknown)}")
-    methods = baseline_methods(intents, SentenceTransformerEmbeddingProvider())
+    embedder = SentenceTransformerEmbeddingProvider(args.embedding_model)
+    if args.production:
+        methods = {f"bot:{args.production}:{embedder.model_name}": production_method(intents, embedder, args.production)}
+    else:
+        methods = baseline_methods(intents, embedder)
     names = args.methods or list(methods)
     results = [report(name, evaluate(methods[name], cases), args.max_wrong_share) for name in names]
     args.out.parent.mkdir(parents=True, exist_ok=True)
