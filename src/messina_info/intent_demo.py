@@ -19,6 +19,7 @@ from typing import Literal, Protocol
 
 from .cards_demo import DEMO_NOTICE, STATUS_LABELS
 from .config import gemini_model
+from .dialog import is_link_request, looks_like_followup, merge_hits
 from .embeddings import EmbeddingProvider
 from .intent_retrieval import DEFAULT_INTENT_LIMIT, IntentHit, IntentIndex
 from .intents import DATA_DIR, Intent, load_catalogues
@@ -63,7 +64,7 @@ CHOICE_UNAVAILABLE = "Сервис подбора ответа временно 
 CAPABILITIES = (
     "Привет! Я отвечаю на вопросы студентов UniMe: ВНЖ (документы, отпечатки, квестура), стипендия ERSU "
     "и ISEE, жильё, менза, полезные контакты. Напишите вопрос одним сообщением, например: "
-    "«Какие документы нужны для ВНЖ?». Я пока не помню предыдущие сообщения и не читаю фото."
+    "«Какие документы нужны для ВНЖ?». Уточнения и «дай ссылку» я понимаю в течение 10 минут, фото не читаю."
 )
 # Whole-message questions about the bot itself, with or without a greeting.
 _ABOUT_BOT = re.compile(
@@ -339,6 +340,7 @@ class IntentReply:
     decision: Decision
     hits: tuple[IntentHit, ...]
     choices: tuple[Intent, ...] = ()
+    topic_question: str | None = None  # what a later follow-up should be read against
 
 
 class IntentDemo:
@@ -357,7 +359,7 @@ class IntentDemo:
         """Load the embedding model now, so the first person does not wait for it."""
         self.index.rank("прогрев", include_baselines=False, k=1)
 
-    def reply(self, question: str) -> IntentReply:
+    def reply(self, question: str, previous: str | None = None) -> IntentReply:
         routed = route_message(question, "ru")
         if routed.route == MessageRoute.SMALL_TALK:  # "привет", "спасибо": no search, no provider call
             text = direct_reply(routed.small_talk_kind, "ru")
@@ -365,15 +367,15 @@ class IntentDemo:
         if _ABOUT_BOT.fullmatch(" ".join(re.findall(r"\w+", question.casefold()))):
             return IntentReply(f"{DEMO_NOTICE}\n\n{CAPABILITIES}", NONE, ())
         k = self.selector.candidate_limit if isinstance(self.selector, LLMSelector) else DEFAULT_INTENT_LIMIT
-        hits = self.index.rank(question, include_baselines=False, k=k).rankings["hybrid"]
+        hits, asked, topic = self._search(question, previous, k)
         unavailable = False
         if isinstance(self.selector, LLMSelector):
             try:
-                decision = self.selector.select_strict(question, hits)
+                decision = self.selector.select_strict(asked, hits)
             except IntentSelectionError:
                 decision, unavailable = NONE, True
         else:
-            decision = self.selector.select(question, hits)
+            decision = self.selector.select(asked, hits)
         candidates = {hit.intent.intent_id: hit.intent for hit in hits}
         selected = [candidates[intent_id] for intent_id in decision.intent_ids]
         choices = self._choices(hits) if unavailable or decision.kind == "none" else ()
@@ -389,7 +391,32 @@ class IntentDemo:
         else:
             text = _SEPARATOR.join(_format_intent(intent) for intent in selected[:2])
         self._log_answer(question, "unavailable" if unavailable else decision.kind, decision.intent_ids)
-        return IntentReply(f"{DEMO_NOTICE}\n\n{text}", decision, hits, choices)
+        return IntentReply(f"{DEMO_NOTICE}\n\n{text}", decision, hits, choices, topic)
+
+    def _search(self, question: str, previous: str | None, k: int) -> tuple[Sequence[IntentHit], str, str]:
+        """Return candidates, the text shown to the selector and the topic to remember."""
+        alone = self.index.rank(question, include_baselines=False, k=k).rankings["hybrid"]
+        if not previous:
+            return alone, question, question
+        joined = self.index.rank(f"{previous} {question}", include_baselines=False, k=k).rankings["hybrid"]
+        top = alone[0].score if alone else 0.0
+        followup = looks_like_followup(question, top, SUM_CHOICE_MIN_SCORE)
+        preferred, other = (joined, alone) if followup else (alone, joined)
+        if not isinstance(self.selector, LLMSelector):
+            return preferred, question, previous if followup else question
+        asked = f"Предыдущий вопрос (может быть не связан): {previous}\nТекущий вопрос: {question}"
+        return merge_hits(preferred, other, k), asked, previous if followup else question
+
+    def links_reply(self, question: str, intent_ids: Sequence[str]) -> str | None:
+        """Answer "дай ссылку" from the cards just shown; None when this is not such a request."""
+        cards = [self._by_id[i] for i in intent_ids if i in self._by_id]
+        if not cards or not is_link_request(question):
+            return None
+        links = list(dict.fromkeys(url for card in cards for url in card.source_urls))
+        text = "Ссылки по прошлой теме:\n" + "\n".join(links) if links else (
+            "В карточке по прошлой теме ссылок нет.")
+        self._log_answer(question, "links", tuple(card.intent_id for card in cards))
+        return f"{DEMO_NOTICE}\n\n{text}"
 
     def _choices(self, hits: Sequence[IntentHit]) -> tuple[Intent, ...]:
         if self.choice_min_score is None or not hits or hits[0].score < self.choice_min_score:

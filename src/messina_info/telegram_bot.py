@@ -6,7 +6,9 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import Sequence
+from types import SimpleNamespace
 from typing import cast
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -19,6 +21,7 @@ from .bot_settings import CardsBotSettings, create_chat_service, load_bot_settin
 from .cards_demo import DEMO_NOTICE, CardsDemo
 from .chat import ChatResult, ChatService
 from .config import load_local_dotenv
+from .dialog import Turn
 from .embeddings import SentenceTransformerEmbeddingProvider
 from .intent_demo import CHAT_LLM_TIMEOUT_SECONDS, SELECTOR_CHOICES, IntentDemo, build_intent_demo
 from .rag import Language
@@ -41,6 +44,7 @@ _CHOICE_PREFIX = "card:"
 _NONE_OF_THESE = "Ничего из этого"
 _NONE_REPLY = "Понял. Попробуйте переформулировать вопрос или спросите в группе."
 _BUTTON_TEXT_LIMIT = 60
+_TURN = "dialog_turn"
 _RESET = {"ru": "История очищена.", "en": "Conversation history cleared.", "it": "Cronologia della conversazione cancellata."}
 
 
@@ -188,6 +192,9 @@ async def handle_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
     intent_id = (query.data or "").removeprefix(_CHOICE_PREFIX)
     text = cards.card_reply(intent_id) if intent_id else _NONE_REPLY
+    turn = context.chat_data.get(_TURN)
+    if intent_id and text is not None and turn is not None:
+        context.chat_data[_TURN] = Turn(turn.question, (intent_id,), time.monotonic())
     with contextlib.suppress(Exception):
         await query.edit_message_reply_markup(reply_markup=None)
     if text is None:
@@ -198,6 +205,25 @@ async def handle_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         except Exception as exc:
             logger.error("Telegram send failed: %s", type(exc).__name__)
             break
+
+
+def _cards_reply(cards: IntentDemo | CardsDemo, chat_data: dict, query: str) -> object:
+    """Answer with the chat's last turn in mind; the memory lives only in this process."""
+    now = time.monotonic()
+    turn = chat_data.get(_TURN)
+    if turn is None or not turn.fresh(now):
+        reply = cards.reply(query)
+    else:
+        links = getattr(cards, "links_reply", None)
+        text = links(query, turn.intent_ids) if links else None
+        if text is not None:
+            return SimpleNamespace(text=text, choices=())
+        reply = cards.reply(query, previous=turn.question)
+    topic = getattr(reply, "topic_question", None)
+    if topic:  # greetings and other non-topics keep the earlier turn
+        chosen = reply.decision.intent_ids or tuple(intent.intent_id for intent in reply.choices[:1])
+        chat_data[_TURN] = Turn(topic, chosen, now)
+    return reply
 
 
 def split_message(text: str, max_length: int = 4000) -> list[str]:
@@ -220,7 +246,7 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     typing_task = asyncio.create_task(_typing_loop(context, chat_id))
     try:
         if cards is not None:
-            reply = await asyncio.to_thread(cards.reply, query)
+            reply = await asyncio.to_thread(_cards_reply, cards, context.chat_data, query)
         else:
             result = await asyncio.to_thread(
                 _service(context).reply,

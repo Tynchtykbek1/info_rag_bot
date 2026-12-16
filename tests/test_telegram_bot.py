@@ -295,7 +295,7 @@ def _callback(data, demo):
     update = SimpleNamespace(callback_query=query, effective_message=query.message,
                              effective_chat=SimpleNamespace(id=1, type=ChatType.PRIVATE),
                              effective_user=SimpleNamespace(id=456))
-    context = SimpleNamespace(application=SimpleNamespace(bot_data={"cards_demo": demo}))
+    context = SimpleNamespace(application=SimpleNamespace(bot_data={"cards_demo": demo}), chat_data={})
     asyncio.run(handle_choice(update, context))
     return replies, edits, answered
 
@@ -309,3 +309,34 @@ def test_choice_button_sends_the_picked_card_and_removes_the_keyboard() -> None:
     assert picked == ["docs"] and replies == ["Понял. Попробуйте переформулировать вопрос или спросите в группе."]
     replies, _, _ = _callback("card:missing", SimpleNamespace(card_reply=lambda intent_id: None))
     assert replies == []
+
+
+def test_cards_mode_remembers_the_previous_question_for_ten_minutes(monkeypatch) -> None:
+    import messina_info.telegram_bot as module
+
+    calls, clock = [], [1000.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+
+    def reply(query, previous=None):
+        calls.append((query, previous))
+        return SimpleNamespace(text=f"{DEMO_NOTICE}\n\nответ", choices=(), topic_question=previous or query,
+                               decision=SimpleNamespace(intent_ids=("docs",)))
+
+    demo = SimpleNamespace(reply=reply,
+                           links_reply=lambda query, ids: f"ссылки {ids[0]}" if "ссылк" in query else None)
+    chat_data: dict = {}
+
+    def ask(text):
+        update, context, message = _objects(FakeService(), text=text)
+        context.chat_data = chat_data
+        context.application.bot_data["cards_demo"] = demo
+        asyncio.run(handle_question(update, context))
+        return message.replies[0]
+
+    ask("Какие документы нужны?")
+    ask("А копии?")
+    assert calls == [("Какие документы нужны?", None), ("А копии?", "Какие документы нужны?")]
+    assert "ссылки docs" in ask("дай ссылку") and len(calls) == 2
+    clock[0] += 601
+    ask("А копии?")
+    assert calls[-1] == ("А копии?", None)
