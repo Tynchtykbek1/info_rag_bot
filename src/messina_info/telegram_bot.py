@@ -232,7 +232,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         try:
             service = build_intent_demo(
                 settings.cards_paths, SentenceTransformerEmbeddingProvider(settings.embedding_model),
-                args.selector, settings.min_score, settings.min_margin,
+                args.selector, settings.min_score, settings.min_margin, method=settings.retrieval_method,
             )
         except ValueError as exc:
             raise SystemExit(f"Ошибка запуска демо. {exc}") from None

@@ -32,6 +32,18 @@ INTENTS_PATH_ENV = "MESSINA_INTENTS_PATH"
 SELECTOR_ENV = "MESSINA_INTENT_SELECTOR"
 MIN_SCORE_ENV = "MESSINA_INTENT_MIN_SCORE"
 MIN_MARGIN_ENV = "MESSINA_INTENT_MIN_MARGIN"
+RETRIEVAL_ENV = "MESSINA_INTENT_RETRIEVAL"
+INTENT_EMBEDDING_MODEL_ENV = "MESSINA_INTENT_EMBEDDING_MODEL"
+# Thresholds for the "sum" retrieval (scores carry absolute similarity), chosen on the tune
+# split of scripts/eval_card_retrieval.py with BAAI/bge-m3 for at most 5% wrong answers.
+SUM_DEFAULT_MIN_SCORE = .80
+SUM_DEFAULT_MIN_MARGIN = .08
+
+
+def default_thresholds(method: str) -> tuple[float, float]:
+    if method == "sum":
+        return SUM_DEFAULT_MIN_SCORE, SUM_DEFAULT_MIN_MARGIN
+    return DEFAULT_MIN_SCORE, DEFAULT_MIN_MARGIN
 REFUSAL = "У меня нет проверенной информации по этому вопросу"
 NO_INFORMATION = "По этой теме пока нет информации."
 STALE_WARNING = "⚠️ Информация могла устареть: она действовала до {:%d.%m.%Y}. Проверьте на официальном сайте."
@@ -359,6 +371,7 @@ class IntentDemo:
 
 def build_intent_demo(
     paths: Path | Sequence[Path], embedder: EmbeddingProvider, selector_name: str, min_score: float, min_margin: float,
+    *, method: str = "rrf",
 ) -> IntentDemo:
     intents = load_catalogues(paths)
     selector: IntentSelector
@@ -370,4 +383,4 @@ def build_intent_demo(
         selector = TopOneSelector(min_score, min_margin)
     else:
         raise ValueError("Выберите селектор top1 или llm")
-    return IntentDemo(IntentIndex(intents, embedder), selector, answers_path=DATA_DIR / "answers.jsonl")
+    return IntentDemo(IntentIndex(intents, embedder, method=method), selector, answers_path=DATA_DIR / "answers.jsonl")

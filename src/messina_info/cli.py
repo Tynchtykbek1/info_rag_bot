@@ -20,9 +20,10 @@ from .embeddings import (
 )
 from .evaluation import evaluate_retrieval, load_retrieval_cases
 from .intent_demo import (
-    DEFAULT_MIN_MARGIN, DEFAULT_MIN_SCORE, INTENTS_PATH_ENV, MIN_MARGIN_ENV, MIN_SCORE_ENV,
-    SELECTOR_CHOICES, SELECTOR_ENV, build_intent_demo, parse_threshold,
+    INTENT_EMBEDDING_MODEL_ENV, INTENTS_PATH_ENV, MIN_MARGIN_ENV, MIN_SCORE_ENV, RETRIEVAL_ENV,
+    SELECTOR_CHOICES, SELECTOR_ENV, build_intent_demo, default_thresholds, parse_threshold,
 )
+from .intent_retrieval import RETRIEVAL_METHODS
 from .intents import DEFAULT_INTENTS_PATH, split_intent_paths
 from .retrieval import build_retrieval_index, load_retrieval_index
 from .reranking import (
@@ -125,7 +126,11 @@ def _ask(args: argparse.Namespace) -> int:
 
 def _cards_demo(args: argparse.Namespace) -> int:
     try:
-        service = build_intent_demo(args.intents, _provider(args.model), args.selector, args.min_score, args.min_margin)
+        default_score, default_margin = default_thresholds(args.retrieval)
+        min_score = default_score if args.min_score is None else args.min_score
+        min_margin = default_margin if args.min_margin is None else args.min_margin
+        service = build_intent_demo(args.intents, _provider(args.model), args.selector, min_score, min_margin,
+                                    method=args.retrieval)
     except ValueError as exc:
         print(f"Ошибка запуска демо. {exc}", file=sys.stderr)
         return 1
@@ -192,9 +197,12 @@ def build_parser() -> argparse.ArgumentParser:
                        default=split_intent_paths(
                            os.getenv(INTENTS_PATH_ENV) or os.getenv(CARDS_PATH_ENV) or DEFAULT_INTENTS_PATH))
     cards.add_argument("--min-score", type=parse_threshold,
-                       default=os.getenv(MIN_SCORE_ENV) or os.getenv(CARDS_THRESHOLD_ENV) or DEFAULT_MIN_SCORE)
-    cards.add_argument("--min-margin", type=parse_threshold, default=os.getenv(MIN_MARGIN_ENV) or DEFAULT_MIN_MARGIN)
-    cards.add_argument("--model", default=default_model)
+                       default=os.getenv(MIN_SCORE_ENV) or os.getenv(CARDS_THRESHOLD_ENV) or None,
+                       help="по умолчанию зависит от --retrieval")
+    cards.add_argument("--min-margin", type=parse_threshold, default=os.getenv(MIN_MARGIN_ENV) or None)
+    cards.add_argument("--model", default=os.getenv(INTENT_EMBEDDING_MODEL_ENV) or default_model)
+    cards.add_argument("--retrieval", choices=RETRIEVAL_METHODS, default=os.getenv(RETRIEVAL_ENV) or "rrf",
+                       help="rrf (прежний поиск) или sum (v2: сумма косинуса и BM25 со стеммингом)")
     selector = cards.add_mutually_exclusive_group()
     selector.add_argument("--selector", choices=SELECTOR_CHOICES, default=os.getenv(SELECTOR_ENV) or "top1")
     selector.add_argument("--no-llm", action="store_const", const="top1", dest="selector", help="обработка без LLM")

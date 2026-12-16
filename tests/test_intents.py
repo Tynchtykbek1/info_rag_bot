@@ -319,13 +319,14 @@ def test_cli_dispatches_intent_catalogue_and_selector(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(cli, "load_local_dotenv", lambda: None)
     monkeypatch.setattr(cli, "_provider", lambda model: FakeEmbedder())
-    monkeypatch.setattr(cli, "build_intent_demo", lambda *args: calls.append(args))
+    monkeypatch.setattr(cli, "build_intent_demo", lambda *args, **kwargs: calls.append(args + (kwargs,)))
     monkeypatch.setattr("builtins.input", lambda _: "/exit")
     path = tmp_path / "intents.jsonl"
     assert cli.main(["cards-demo", "--intents", str(path), "--selector", "llm", "--min-margin", ".15"]) == 0
     assert calls[0][0] == [path]
     assert calls[0][2] == "llm"
     assert calls[0][4] == .15
+    assert calls[0][5] == {"method": "rrf"}
 
 
 def test_telegram_cards_mode_dispatches_intent_service(monkeypatch, tmp_path):
@@ -337,13 +338,14 @@ def test_telegram_cards_mode_dispatches_intent_service(monkeypatch, tmp_path):
     settings = CardsBotSettings("123:token", (tmp_path / "intents.jsonl",), "fake-e5", .9, .1)
     monkeypatch.setattr(telegram_bot, "load_local_dotenv", lambda: None)
     monkeypatch.setattr(telegram_bot, "load_bot_settings", lambda: settings)
-    monkeypatch.setattr(telegram_bot, "build_intent_demo", lambda *args: calls.append(args) or service)
+    monkeypatch.setattr(telegram_bot, "build_intent_demo",
+                        lambda *args, **kwargs: calls.append(args + (kwargs,)) or service)
     monkeypatch.setattr(telegram_bot, "build_application", lambda token, selected: SimpleNamespace(
         run_polling=lambda: calls.append((token, selected)),
     ))
     telegram_bot.main(["--selector", "llm"])
     assert calls[0][0] == settings.cards_paths
-    assert calls[0][2:] == ("llm", .9, .1)
+    assert calls[0][2:] == ("llm", .9, .1, {"method": "rrf"})
     assert calls[1] == (settings.telegram_token, service)
 
 
@@ -419,3 +421,32 @@ def test_demo_says_unavailable_instead_of_refusing_on_provider_failure(tmp_path,
     row = json.loads(answers.read_text(encoding="utf-8"))
     assert row["decision"] == ("unavailable" if expected else "none")
     assert set(row) == {"at", "question", "decision", "intent_ids"}
+
+
+def test_sum_retrieval_scores_are_bounded_and_match_stemmed_words(tmp_path, intents):
+    from messina_info.intent_retrieval import stemmed_tokens
+
+    index = IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path, method="sum")
+    hits = index.rank("Когда подаваться?").rankings["hybrid"]
+    assert hits[0].intent.intent_id == "timing"
+    assert all(0 <= hit.score <= 1 for hit in hits)
+    assert [hit.score for hit in hits] == sorted((hit.score for hit in hits), reverse=True)
+    # "подаваться" and "подавать" share a stem; chat spellings map to one form.
+    assert stemmed_tokens("подаваться")[0] == stemmed_tokens("подавать")[0]
+    assert stemmed_tokens("внж ричевуту") == stemmed_tokens("permesso ricevuta")
+
+
+def test_query_prefix_follows_the_model_family(tmp_path, intents):
+    from messina_info.intent_retrieval import query_prefix
+
+    assert query_prefix("intfloat/multilingual-e5-small") == "query: "
+    assert query_prefix("BAAI/bge-m3") == ""
+    embedder = FakeEmbedder()
+    embedder.model_name = "fake-bge"
+    IntentIndex(intents, embedder, cache_dir=tmp_path, method="sum").rank("Сроки")
+    assert embedder.calls[-1] == ["Сроки"]
+
+
+def test_unknown_retrieval_method_is_rejected(tmp_path, intents):
+    with pytest.raises(ValueError, match="retrieval method"):
+        IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path, method="magic")

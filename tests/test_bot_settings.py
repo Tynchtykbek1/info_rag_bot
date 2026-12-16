@@ -24,6 +24,21 @@ def test_cards_mode_loads_only_its_own_settings() -> None:
     assert TOKEN not in repr(settings)
 
 
+def test_cards_mode_sum_retrieval_uses_its_own_model_and_thresholds() -> None:
+    base = {"TELEGRAM_BOT_TOKEN": TOKEN, "BOT_MODE": "cards", "MESSINA_EMBEDDING_MODEL": "intfloat/e5"}
+    settings = load_bot_settings({**base, "MESSINA_INTENT_RETRIEVAL": "sum",
+                                  "MESSINA_INTENT_EMBEDDING_MODEL": "BAAI/bge-m3"})
+    assert (settings.retrieval_method, settings.embedding_model) == ("sum", "BAAI/bge-m3")
+    assert (settings.min_score, settings.min_margin) == (.80, .08)
+    legacy = load_bot_settings(base)
+    assert (legacy.retrieval_method, legacy.embedding_model) == ("rrf", "intfloat/e5")
+    assert (legacy.min_score, legacy.min_margin) == (.86, .06)
+    explicit = load_bot_settings({**base, "MESSINA_INTENT_RETRIEVAL": "sum", "MESSINA_INTENT_MIN_SCORE": ".9"})
+    assert explicit.min_score == .9
+    with pytest.raises(ValueError, match="MESSINA_INTENT_RETRIEVAL"):
+        load_bot_settings({**base, "MESSINA_INTENT_RETRIEVAL": "magic"})
+
+
 def test_settings_defaults_and_secret_repr() -> None:
     settings = load_bot_settings({"TELEGRAM_BOT_TOKEN": TOKEN})
 

@@ -13,9 +13,10 @@ from .cards_demo import CARDS_PATH_ENV, CARDS_THRESHOLD_ENV
 from .chat import ChatService
 from .embeddings import DEFAULT_EMBEDDING_MODEL, EMBEDDING_MODEL_ENV, SentenceTransformerEmbeddingProvider
 from .intent_demo import (
-    DEFAULT_MIN_MARGIN, DEFAULT_MIN_SCORE, INTENTS_PATH_ENV, MIN_MARGIN_ENV, MIN_SCORE_ENV,
-    SELECTOR_CHOICES, SELECTOR_ENV, parse_threshold,
+    DEFAULT_MIN_MARGIN, DEFAULT_MIN_SCORE, INTENT_EMBEDDING_MODEL_ENV, INTENTS_PATH_ENV, MIN_MARGIN_ENV,
+    MIN_SCORE_ENV, RETRIEVAL_ENV, SELECTOR_CHOICES, SELECTOR_ENV, default_thresholds, parse_threshold,
 )
+from .intent_retrieval import RETRIEVAL_METHODS
 from .experience_cards import DEFAULT_MIN_SCORE as EXPERIENCE_MIN_SCORE, build_experience_retriever
 from .intents import DATA_DIR, DEFAULT_INTENTS_PATH, load_catalogues, split_intent_paths
 from .llm import DEFAULT_GEMINI_MODEL, GEMINI_MODEL_ENV, GeminiProvider
@@ -53,6 +54,7 @@ class CardsBotSettings:
     min_margin: float = DEFAULT_MIN_MARGIN
     selector: str = "top1"
     allowed_users: frozenset[int] = frozenset()  # empty: everyone
+    retrieval_method: str = "rrf"
 
 
 def _text(values: Mapping[str, str], name: str, default: str | None = None) -> str:
@@ -120,15 +122,21 @@ def load_bot_settings(environ: Mapping[str, str] | None = None) -> BotSettings |
         selector = _text(values, SELECTOR_ENV, "top1")
         if selector not in SELECTOR_CHOICES:
             raise ValueError(f"{SELECTOR_ENV} must be top1 or llm")
+        method = _text(values, RETRIEVAL_ENV, "rrf")
+        if method not in RETRIEVAL_METHODS:
+            raise ValueError(f"{RETRIEVAL_ENV} must be one of {', '.join(RETRIEVAL_METHODS)}")
+        default_score, default_margin = default_thresholds(method)
         return CardsBotSettings(
             telegram_token=token,
             cards_paths=split_intent_paths(
                 _text(values, INTENTS_PATH_ENV, values.get(CARDS_PATH_ENV) or str(DEFAULT_INTENTS_PATH))),
-            embedding_model=_text(values, EMBEDDING_MODEL_ENV, DEFAULT_EMBEDDING_MODEL),
-            min_score=parse_threshold(_text(values, MIN_SCORE_ENV, values.get(CARDS_THRESHOLD_ENV) or str(DEFAULT_MIN_SCORE))),
-            min_margin=parse_threshold(_text(values, MIN_MARGIN_ENV, str(DEFAULT_MIN_MARGIN))),
+            embedding_model=_text(values, INTENT_EMBEDDING_MODEL_ENV,
+                                  values.get(EMBEDDING_MODEL_ENV) or DEFAULT_EMBEDDING_MODEL),
+            min_score=parse_threshold(_text(values, MIN_SCORE_ENV, values.get(CARDS_THRESHOLD_ENV) or str(default_score))),
+            min_margin=parse_threshold(_text(values, MIN_MARGIN_ENV, str(default_margin))),
             selector=selector,
             allowed_users=_user_ids(values, "MESSINA_ALLOWED_USERS"),
+            retrieval_method=method,
         )
     if mode != "channel":
         raise ValueError("BOT_MODE must be channel or cards")
