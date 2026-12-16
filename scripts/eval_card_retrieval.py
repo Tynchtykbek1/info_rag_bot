@@ -47,6 +47,7 @@ class Case:
 
 
 # (split, source name, questions jsonl, gold file or None when the jsonl holds intent_id)
+DEFAULT_CATALOGUES = (DATA / "intents_permesso_v1.jsonl", DATA / "intents_scholarship_v1.jsonl")
 DATASETS = (
     ("tune", "step2_dev", WORK / "step2_dev.jsonl", WORK / "step2_dev_gold.txt"),
     ("tune", "holdout_threads", DATA / "sch_holdout_threads.jsonl", WORK / "holdout_gold.txt"),
@@ -54,7 +55,9 @@ DATASETS = (
     ("check", "step2_test2", WORK / "step2_test2.jsonl", WORK / "step2_test2_gold.txt"),
     ("build", "scholarship_dev", DATA / "intents_scholarship_dev.jsonl", None),
 )
-DEFAULT_CATALOGUES = (DATA / "intents_permesso_v1.jsonl", DATA / "intents_scholarship_v1.jsonl")
+# Real group questions with chat slang, labelled against all four catalogues before any run.
+SLANG_DATASET = ("slang", "slang_test", WORK / "slang_test.jsonl", WORK / "slang_test_gold.txt")
+ALL_CATALOGUES = DEFAULT_CATALOGUES + (DATA / "intents_contacts_v1.jsonl", DATA / "intents_gaps_v1.jsonl")
 
 
 def read_gold(path: Path) -> dict[int, tuple[str, ...]]:
@@ -233,15 +236,19 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--embedding-model", default=None, help="default: MESSINA_EMBEDDING_MODEL or e5-small")
     parser.add_argument("--production", choices=("rrf", "sum"), default=None,
                         help="evaluate only the bot's IntentIndex with this method")
+    parser.add_argument("--slang", action="store_true",
+                        help="evaluate only the slang set, against all four catalogues")
     parser.add_argument("--out", type=Path, default=ROOT / ".eval-results" / "card-retrieval.json")
     args = parser.parse_args(argv)
+    if args.slang:
+        args.catalogues = list(ALL_CATALOGUES)
 
     from messina_info.embeddings import SentenceTransformerEmbeddingProvider
     from messina_info.intents import load_catalogues
 
     intents = load_catalogues(args.catalogues)
     known = {intent.intent_id for intent in intents}
-    cases = load_cases()
+    cases = load_cases([SLANG_DATASET] if args.slang else DATASETS)
     unknown = {g for case in cases for g in case.gold if g != NONE and g not in known}
     if unknown:
         raise SystemExit(f"gold labels not in the catalogue: {sorted(unknown)}")
@@ -262,7 +269,7 @@ def print_table(results: Sequence[dict[str, object]]) -> None:
           f"  | gate: answered wrong  wrong% coverage")
     for result in results:
         gates = result.get("gate_applied") or {}
-        for split in ("tune", "check", "build"):
+        for split in ("tune", "check", "build", "slang"):
             m = result.get(split)
             if not m:
                 continue
