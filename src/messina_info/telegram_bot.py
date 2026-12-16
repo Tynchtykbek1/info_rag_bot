@@ -20,7 +20,7 @@ from .cards_demo import DEMO_NOTICE, CardsDemo
 from .chat import ChatResult, ChatService
 from .config import load_local_dotenv
 from .embeddings import SentenceTransformerEmbeddingProvider
-from .intent_demo import SELECTOR_CHOICES, IntentDemo, build_intent_demo
+from .intent_demo import CHAT_LLM_TIMEOUT_SECONDS, SELECTOR_CHOICES, IntentDemo, build_intent_demo
 from .rag import Language
 
 
@@ -281,9 +281,12 @@ def main(argv: Sequence[str] | None = None) -> None:
             service = build_intent_demo(
                 settings.cards_paths, SentenceTransformerEmbeddingProvider(settings.embedding_model),
                 args.selector, settings.min_score, settings.min_margin, method=settings.retrieval_method,
+                llm_timeout=CHAT_LLM_TIMEOUT_SECONDS, llm_retries=0,
             )
         except ValueError as exc:
             raise SystemExit(f"Ошибка запуска демо. {exc}") from None
+        if isinstance(service, IntentDemo):
+            service.warm_up()
     else:
         service = create_chat_service(settings)
     application = build_application(settings.telegram_token, service)

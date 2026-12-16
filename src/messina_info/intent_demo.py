@@ -21,6 +21,7 @@ from .config import gemini_model
 from .embeddings import EmbeddingProvider
 from .intent_retrieval import DEFAULT_INTENT_LIMIT, IntentHit, IntentIndex
 from .intents import DATA_DIR, Intent, load_catalogues
+from .message_routing import MessageRoute, direct_reply, route_message
 
 
 DEFAULT_MIN_SCORE = .86
@@ -42,6 +43,9 @@ SUM_DEFAULT_MIN_MARGIN = .08
 # The person picks the card, so a wrong guess costs one tap instead of a wrong answer.
 CHOICE_COUNT = 3
 SUM_CHOICE_MIN_SCORE = .60
+# A person in a chat will not wait: the Telegram bot makes one short Gemini attempt and falls back to
+# buttons. 10 s is the smallest deadline the Gemini API accepts.
+CHAT_LLM_TIMEOUT_SECONDS = 10.0
 
 
 def default_thresholds(method: str) -> tuple[float, float]:
@@ -337,7 +341,15 @@ class IntentDemo:
         self.unanswered_path = unanswered_path
         self.answers_path = answers_path
 
+    def warm_up(self) -> None:
+        """Load the embedding model now, so the first person does not wait for it."""
+        self.index.rank("прогрев", include_baselines=False, k=1)
+
     def reply(self, question: str) -> IntentReply:
+        routed = route_message(question, "ru")
+        if routed.route == MessageRoute.SMALL_TALK:  # "привет", "спасибо": no search, no provider call
+            text = direct_reply(routed.small_talk_kind, "ru")
+            return IntentReply(f"{DEMO_NOTICE}\n\n{text}", NONE, ())
         k = self.selector.candidate_limit if isinstance(self.selector, LLMSelector) else DEFAULT_INTENT_LIMIT
         hits = self.index.rank(question, include_baselines=False, k=k).rankings["hybrid"]
         unavailable = False
@@ -395,14 +407,17 @@ class IntentDemo:
 
 def build_intent_demo(
     paths: Path | Sequence[Path], embedder: EmbeddingProvider, selector_name: str, min_score: float, min_margin: float,
-    *, method: str = "rrf",
+    *, method: str = "rrf", llm_timeout: float = 30.0, llm_retries: int = 2,
 ) -> IntentDemo:
     intents = load_catalogues(paths)
     selector: IntentSelector
     if selector_name == "llm":
         from .llm import GeminiProvider
 
-        selector = LLMSelector(GeminiProvider(model=gemini_model(DEFAULT_INTENT_GEMINI_MODEL), max_retries=0))
+        provider = GeminiProvider(
+            model=gemini_model(DEFAULT_INTENT_GEMINI_MODEL), max_retries=0, timeout_seconds=llm_timeout,
+        )
+        selector = LLMSelector(provider, max_retries=llm_retries)
     elif selector_name == "top1":
         selector = TopOneSelector(min_score, min_margin)
     else:

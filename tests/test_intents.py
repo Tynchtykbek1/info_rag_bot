@@ -345,7 +345,7 @@ def test_telegram_cards_mode_dispatches_intent_service(monkeypatch, tmp_path):
     ))
     telegram_bot.main(["--selector", "llm"])
     assert calls[0][0] == settings.cards_paths
-    assert calls[0][2:] == ("llm", .9, .1, {"method": "rrf"})
+    assert calls[0][2:] == ("llm", .9, .1, {"method": "rrf", "llm_timeout": 10.0, "llm_retries": 0})
     assert calls[1] == (settings.telegram_token, service)
 
 
@@ -500,3 +500,24 @@ def test_provider_failure_offers_choices_when_available(tmp_path, intents):
     selector = LLMSelector(FakeLLM(TimeoutError("synthetic")), cache_dir=tmp_path / "selections", max_retries=0)
     reply = IntentDemo(index, selector, unanswered_path=tmp_path / "u.jsonl", choice_min_score=0.0).reply("Документы?")
     assert CHOICE_UNAVAILABLE in reply.text and reply.choices
+
+
+@pytest.mark.parametrize("text, marker", [("Привет", "Привет!"), ("спасибо большое", "Пожалуйста"),
+                                          ("всем привет", "Привет!")])
+def test_small_talk_is_answered_without_search_or_provider(tmp_path, intents, text, marker):
+    index = IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path / "vectors")
+
+    class NeverSelector:
+        def select(self, question, candidates):
+            raise AssertionError("small talk must not reach the selector")
+
+    demo = IntentDemo(index, NeverSelector(), unanswered_path=tmp_path / "u.jsonl", choice_min_score=0.0)
+    reply = demo.reply(text)
+    assert marker in reply.text and reply.choices == () and reply.hits == ()
+    assert not (tmp_path / "u.jsonl").exists()
+
+
+def test_greeting_followed_by_a_question_still_searches(tmp_path, intents):
+    index = IntentIndex(intents, FakeEmbedder(), cache_dir=tmp_path / "vectors")
+    demo = IntentDemo(index, _FixedSelector(Decision("answer", ("docs",))), unanswered_path=tmp_path / "u.jsonl")
+    assert demo.reply("Привет, какие документы нужны?").decision.kind == "answer"
