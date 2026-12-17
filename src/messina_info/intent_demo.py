@@ -72,6 +72,11 @@ _ABOUT_BOT = re.compile(
     r"(?:чем (?:ты )?(?:можешь|можете|сможешь) (?:мне )?помочь|что (?:ты )?(?:умеешь|умеете|можешь|можете)(?: делать)?"
     r"|what can you do|how can you help(?: me)?|cosa (?:puoi|sai) fare)"
 )
+# Added for messages read against a previous question, where a neighbouring card looks tempting.
+FOLLOWUP_CAUTION = (
+    "Выбери карточку, только если она отвечает именно на текущий вопрос с учётом предыдущего. "
+    "Карточка на соседнюю тему не подходит; если сомневаешься, выбери none."
+)
 _SEPARATOR = "\n\n────────\n\n"
 
 DecisionKind = Literal["answer", "none", "clarify", "multi"]
@@ -404,7 +409,8 @@ class IntentDemo:
         preferred, other = (joined, alone) if followup else (alone, joined)
         if not isinstance(self.selector, LLMSelector):
             return preferred, question, previous if followup else question
-        asked = f"Предыдущий вопрос (может быть не связан): {previous}\nТекущий вопрос: {question}"
+        asked = (f"Предыдущий вопрос (может быть не связан): {previous}\nТекущий вопрос: {question}\n"
+                 f"{FOLLOWUP_CAUTION}")
         return merge_hits(preferred, other, k), asked, previous if followup else question
 
     def links_reply(self, question: str, intent_ids: Sequence[str]) -> str | None:
