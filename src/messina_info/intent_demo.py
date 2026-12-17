@@ -62,9 +62,13 @@ GENERIC_CLARIFICATION = "Уточните, пожалуйста, что имен
 CHOICE_PROMPT = "Я не уверен, какая тема вам нужна. Выберите подходящую или переформулируйте вопрос."
 CHOICE_UNAVAILABLE = "Сервис подбора ответа временно недоступен. Возможно, подойдёт одна из этих тем."
 CAPABILITIES = (
-    "Привет! Я отвечаю на вопросы студентов UniMe: ВНЖ (документы, отпечатки, квестура), стипендия ERSU "
-    "и ISEE, жильё, менза, полезные контакты. Напишите вопрос одним сообщением, например: "
-    "«Какие документы нужны для ВНЖ?». Уточнения и «дай ссылку» я понимаю в течение 10 минут, фото не читаю."
+    "Привет! Я отвечаю на вопросы студентов Мессины: ВНЖ (документы, отпечатки, квестура), стипендия и ISEE, "
+    "жильё, менза, проездной, контакты. Напиши вопрос, например: «Какие документы нужны для ВНЖ?». "
+    "Ответы из опыта студентов, с датой. Уточнения и «дай ссылку» понимаю в течение 10 минут."
+)
+GREETING = (
+    "Привет! Помогу с ВНЖ и отпечатками, стипендией и ISEE, жильём, мензой, проездным. "
+    "Напиши вопрос, например: «Когда можно забрать пермессо?»"
 )
 # Whole-message questions about the bot itself, with or without a greeting.
 _ABOUT_BOT = re.compile(
@@ -367,7 +371,7 @@ class IntentDemo:
     def reply(self, question: str, previous: str | None = None) -> IntentReply:
         routed = route_message(question, "ru")
         if routed.route == MessageRoute.SMALL_TALK:  # "привет", "спасибо": no search, no provider call
-            text = direct_reply(routed.small_talk_kind, "ru")
+            text = GREETING if routed.small_talk_kind == "greeting" else direct_reply(routed.small_talk_kind, "ru")
             return IntentReply(f"{DEMO_NOTICE}\n\n{text}", NONE, ())
         if _ABOUT_BOT.fullmatch(" ".join(re.findall(r"\w+", question.casefold()))):
             return IntentReply(f"{DEMO_NOTICE}\n\n{CAPABILITIES}", NONE, ())
